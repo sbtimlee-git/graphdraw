@@ -24,6 +24,9 @@ class Model:
     guess: Callable[[np.ndarray, np.ndarray], list[float]]
     derived: Callable[[dict[str, float]], dict[str, float]] | None = None
     note: str = ""
+    # For models linear in their parameters: design matrix (n x k). Solved
+    # exactly by linear least squares instead of iterative curve_fit.
+    basis: Callable[[np.ndarray], np.ndarray] | None = None
 
 
 # ---------------------------------------------------------------- helpers
@@ -108,11 +111,14 @@ MODELS: dict[str, Model] = {
     m.id: m
     for m in [
         Model("linear", "Linear", "Y = Slope·X + Intercept",
-              ("Slope", "Intercept"), linear, _poly_guess(1)),
+              ("Slope", "Intercept"), linear, _poly_guess(1),
+              basis=lambda x: np.column_stack([x, np.ones_like(x)])),
         Model("poly2", "Polynomial (2nd order)", "Y = B0 + B1·X + B2·X²",
-              ("B0", "B1", "B2"), poly2, _poly_guess(2)),
+              ("B0", "B1", "B2"), poly2, _poly_guess(2),
+              basis=lambda x: np.vander(x, 3, increasing=True)),
         Model("poly3", "Polynomial (3rd order)", "Y = B0 + B1·X + B2·X² + B3·X³",
-              ("B0", "B1", "B2", "B3"), poly3, _poly_guess(3)),
+              ("B0", "B1", "B2", "B3"), poly3, _poly_guess(3),
+              basis=lambda x: np.vander(x, 4, increasing=True)),
         Model("4pl", "Sigmoidal 4PL (log[X] vs response, variable slope)",
               "Y = Bottom + (Top−Bottom)/(1+10^((LogEC50−X)·HillSlope))",
               ("Bottom", "Top", "LogEC50", "HillSlope"), four_pl, _four_pl_guess,

@@ -1,4 +1,4 @@
-"""FastAPI layer — a thin HTTP wrapper around prismlike_core (no math here)."""
+"""FastAPI layer — a thin HTTP wrapper around graphdraw_core (no math here)."""
 from __future__ import annotations
 
 from typing import Literal
@@ -6,17 +6,29 @@ from typing import Literal
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-import prismlike_core as core
+import graphdraw_core as core
 
-app = FastAPI(title="PrismLike API", version="0.1.0")
+app = FastAPI(title="GraphDraw API", version="0.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
 
 
 class SeriesIn(BaseModel):
+    """Either raw replicates ``Y`` or summary data ``mean`` + ``sd``/``sem`` + ``n``."""
+
     name: str
-    Y: list[list[float | None]]
+    Y: list[list[float | None]] | None = None
+    mean: list[float | None] | None = None
+    sd: list[float | None] | None = None
+    sem: list[float | None] | None = None
+    n: list[float | None] | None = None
+
+    @model_validator(mode="after")
+    def _one_kind(self):
+        if (self.Y is None) == (self.mean is None):
+            raise ValueError("Provide either 'Y' (replicates) or 'mean' (summary data)")
+        return self
 
 
 class AnalyzeIn(BaseModel):
@@ -55,7 +67,7 @@ def _run(req: AnalyzeIn) -> dict:
         raise HTTPException(400, f"Unknown model '{req.model}'")
     return core.run_xy_analysis(core.XYAnalysisRequest(
         x=req.x,
-        series=[core.SeriesInput(s.name, s.Y) for s in req.series],
+        series=[core.SeriesInput(**s.model_dump()) for s in req.series],
         model=req.model, x_transform=req.x_transform,
         error=req.error, conf_level=req.conf_level,
     ))

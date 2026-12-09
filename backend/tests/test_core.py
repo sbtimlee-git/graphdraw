@@ -2,9 +2,9 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import prismlike_core as core
+import graphdraw_core as core
 from api.main import app
-from prismlike_core.models import four_pl
+from graphdraw_core.models import four_pl
 
 rng = np.random.default_rng(0)
 
@@ -76,7 +76,7 @@ def test_bridge_matches_api():
     import base64
     import json
 
-    from prismlike_core import bridge
+    from graphdraw_core import bridge
 
     body = {"x": [1, 2, 3, 4, 5], "series": [{"name": "A", "Y": [[2.1], [3.9], [6.2], [7.8], [10.1]]}],
             "model": "linear"}
@@ -88,3 +88,25 @@ def test_bridge_matches_api():
     assert grid["rows"] == [[1.0, 2.0], [3.0, 4.0]]
     with pytest.raises(ValueError):
         bridge.analyze_json(json.dumps({**body, "model": "nope"}))
+
+
+def test_summary_mean_sd_n():
+    x = [1, 2, 3, 4, 5]
+    req = core.XYAnalysisRequest(
+        x=x, series=[core.SeriesInput("S", mean=[2, 4, 6, 8, 10], sd=[1, 1, 2, 2, None], n=[4, 4, 4, 4, 4])],
+        model="linear", error="sem")
+    s = core.run_xy_analysis(req)["series"][0]
+    assert s["err"][:4] == pytest.approx([0.5, 0.5, 1, 1])
+    assert s["err"][4] is None
+    assert s["fit"]["n"] == 5  # fits the 5 means
+    assert s["fit"]["params"][0]["value"] == pytest.approx(2)
+
+
+def test_summary_mean_sem_n_api():
+    c = TestClient(app)
+    body = {"x": [1, 2, 3], "series": [{"name": "S", "mean": [1, 2, 3], "sem": [1, 1, 1], "n": [4, 9, 16]}],
+            "error": "sd"}
+    s = c.post("/api/analyze", json=body).json()["series"][0]
+    assert s["err"] == pytest.approx([2, 3, 4])
+    bad = c.post("/api/analyze", json={"x": [1], "series": [{"name": "S"}]})
+    assert bad.status_code == 422

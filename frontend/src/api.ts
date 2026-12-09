@@ -47,7 +47,7 @@ export interface SeriesResult {
   x: Num[]
   mean: Num[]
   err: Num[]
-  n: number[]
+  n: Num[]
   points: { x: number[]; y: number[] }
   fit: FitResult | null
   fit_error: string | null
@@ -65,9 +65,14 @@ export type ErrorKind = 'sem' | 'sd' | 'none'
 export type Band = 'none' | 'confidence' | 'prediction'
 export type ExportFormat = 'png' | 'svg' | 'pdf'
 
+/** Raw replicates (Y = rows x replicates) or summary data (mean + sd|sem + n). */
+export type SeriesData =
+  | { name: string; Y: Num[][] }
+  | { name: string; mean: Num[]; sd?: Num[]; sem?: Num[]; n: Num[] }
+
 export interface AnalyzeRequest {
   x: Num[]
-  series: { name: string; Y: Num[][] }[]
+  series: SeriesData[]
   model: string
   x_transform: XTransform
   error: ErrorKind

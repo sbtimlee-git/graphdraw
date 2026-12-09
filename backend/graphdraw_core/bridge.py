@@ -18,6 +18,12 @@ _STYLE_KEYS = {"title", "x_label", "y_label", "band", "x_min", "x_max",
                "y_min", "y_max", "width", "height", "dpi"}
 
 
+def _series(s: dict) -> SeriesInput:
+    if (s.get("Y") is None) == (s.get("mean") is None):
+        raise ValueError("Each series needs either 'Y' (replicates) or 'mean' (summary data)")
+    return SeriesInput(name=s["name"], **{k: s.get(k) for k in ("Y", "mean", "sd", "sem", "n")})
+
+
 def _request(body: dict) -> XYAnalysisRequest:
     model = body.get("model", "none")
     if model != "none" and model not in MODELS:
@@ -30,7 +36,7 @@ def _request(body: dict) -> XYAnalysisRequest:
         raise ValueError("At least one Y series is required")
     return XYAnalysisRequest(
         x=body["x"],
-        series=[SeriesInput(s["name"], s["Y"]) for s in body["series"]],
+        series=[_series(s) for s in body["series"]],
         model=model,
         x_transform=body.get("x_transform", "none"),
         error=body.get("error", "sem"),

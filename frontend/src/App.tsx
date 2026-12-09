@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, ENGINE, type AnalysisResult, type Band, type ErrorKind, type ExportFormat, type ModelInfo, type XTransform } from './api'
 import { subscribeStatus } from './pyodideEngine'
 import { DataGrid } from './components/DataGrid'
+import { TableSetup } from './components/TableSetup'
 import { GraphView } from './components/GraphView'
 import { ResultsTable } from './components/ResultsTable'
-import { buildRequest, projectFromGrid, sampleProject, type Project } from './project'
+import { blankProject, buildRequest, FORMAT_LABELS, projectFromGrid, reshape, sampleProject, sampleSummaryProject, type Project } from './project'
 import './App.css'
 
 function download(blob: Blob, name: string) {
@@ -75,7 +76,7 @@ export default function App() {
   const openProject = async (f: File) => {
     try {
       const p = JSON.parse(await f.text()) as Project
-      if (p.version !== 1 || !Array.isArray(p.rows)) throw new Error('Not a PrismLike project file')
+      if (p.version !== 2 || !Array.isArray(p.rows) || !Array.isArray(p.groups)) throw new Error('Not a GraphDraw project file')
       setProject(p)
     } catch (e) {
       setError((e as Error).message)
@@ -109,16 +110,26 @@ export default function App() {
   return (
     <div className="app">
       <header className="toolbar">
-        <div className="brand">PrismLike</div>
+        <div className="brand">GraphDraw</div>
 
         <section>
           <label>File</label>
-          <button onClick={() => setProject(sampleProject())}>Sample</button>
+          <button onClick={() => setProject(blankProject({ format: 'replicates', groups: 2, replicates: 3, rows: 8 }))}>
+            New table
+          </button>
+          <select value="" title="Load example data" onChange={(e) => {
+            if (e.target.value === 'rep') setProject(sampleProject())
+            if (e.target.value === 'sum') setProject(sampleSummaryProject())
+          }}>
+            <option value="" disabled>Sample…</option>
+            <option value="rep">Replicates (triplicates)</option>
+            <option value="sum">Mean, SD, N</option>
+          </select>
           <button onClick={() => fileRef.current?.click()}>Import CSV/XLSX</button>
           <button onClick={() => projRef.current?.click()}>Open project</button>
           <button
             onClick={() =>
-              download(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }), 'project.prismlike.json')
+              download(new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' }), 'project.graphdraw.json')
             }
           >
             Save project
@@ -168,7 +179,8 @@ export default function App() {
 
       <main className="panes">
         <div className="pane left">
-          <h2>Data table <small>XY · replicates grouped by series name</small></h2>
+          <h2>Data table <small>XY · {FORMAT_LABELS[project.format]}</small></h2>
+          <TableSetup project={project} onApply={(shape) => setProject((p) => reshape(p, shape))} />
           <DataGrid project={project} onChange={setProject} />
         </div>
         <div className="pane right">

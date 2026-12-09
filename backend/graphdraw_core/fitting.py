@@ -91,15 +91,26 @@ def fit_model(
         raise FitError(f"{model.name} needs more than {k} data points (got {n}).")
 
     notes: list[str] = []
-    p0 = model.guess(x, y)
-    try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            popt, pcov = curve_fit(model.func, x, y, p0=p0, maxfev=20000)
-        if any(issubclass(w.category, OptimizeWarning) for w in caught):
-            notes.append("Parameter covariance could not be estimated (ambiguous fit).")
-    except (RuntimeError, ValueError) as exc:
-        raise FitError(f"{model.name} fit did not converge: {exc}") from exc
+    if model.basis is not None:
+        # Linear-in-parameters model: exact least squares, covariance s²(AᵀA)⁻¹.
+        A = model.basis(x)
+        popt, *_ = np.linalg.lstsq(A, y, rcond=None)
+        s2 = float(np.sum((y - A @ popt) ** 2)) / (n - k)
+        try:
+            pcov = s2 * np.linalg.inv(A.T @ A)
+        except np.linalg.LinAlgError:
+            pcov = np.full((k, k), np.inf)
+            notes.append("Design matrix is singular (X values not distinct enough).")
+    else:
+        p0 = model.guess(x, y)
+        try:
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                popt, pcov = curve_fit(model.func, x, y, p0=p0, maxfev=20000)
+            if any(issubclass(w.category, OptimizeWarning) for w in caught):
+                notes.append("Parameter covariance could not be estimated (ambiguous fit).")
+        except (RuntimeError, ValueError) as exc:
+            raise FitError(f"{model.name} fit did not converge: {exc}") from exc
 
     resid = y - model.func(x, *popt)
     sse = float(np.sum(resid**2))
