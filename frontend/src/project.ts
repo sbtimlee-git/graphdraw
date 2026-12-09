@@ -259,5 +259,5 @@ export function sampleSummaryProject(): Project {
     }
     return out
   })
-  return { ...rep, format: 'mean_sd_n', rows, title: 'Dose–response (Mean ± SD, N)' }
+  return { ...rep, format: 'mean_sd_n', rows, error: 'sd', title: 'Dose–response (Mean ± SD, N)' }
 }
