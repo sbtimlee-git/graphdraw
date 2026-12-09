@@ -1,4 +1,4 @@
-import type { AnalysisResult, Num } from '../api'
+import type { AnalysisResult, ComparisonCommon, Num, SeriesResult } from '../api'
 
 export function fmt(v: Num | undefined): string {
   if (v === null || v === undefined) return '—'
@@ -60,10 +60,75 @@ export function ResultsTable({ result }: { result: AnalysisResult | null }) {
           {row('Sum of squares', (i) => fmt(series[i].fit!.sse))}
           {row('Sy.x', (i) => fmt(series[i].fit!.sy_x))}
           {row('Number of points', (i) => String(series[i].fit!.n))}
+          {result.compare_names && <>
+            {section(`Compare: ${result.compare_names[0]} vs. ${result.compare_names[1]} (dashed)`)}
+            {cmpRows(series)}
+          </>}
         </tbody>
       </table>
+      {result.comparison && <SharedTable c={result.comparison} />}
+      {result.comparison_error && <p className="warn">⚠ {result.comparison_error}</p>}
+      {series.filter((s) => s.fit_alt_error).map((s) => (
+        <p className="warn" key={`alt-${s.name}`}>⚠ {s.name} (comparison model): {s.fit_alt_error}</p>
+      ))}
       {series.flatMap((s) => s.fit?.warnings.map((w) => <p className="warn" key={s.name + w}>⚠ {s.name}: {w}</p>) ?? [])}
       {series.filter((s) => s.fit_error).map((s) => <p className="warn" key={s.name}>⚠ {s.name}: {s.fit_error}</p>)}
     </div>
+  )
+}
+
+const pText = (p: Num) => (p === null ? '—' : p < 0.0001 ? '<0.0001' : p.toFixed(4))
+const pct = (v: Num) => (v === null ? '—' : `${(v * 100).toFixed(2)}%`)
+
+/** F test + AICc rows shared by both comparison layouts. */
+function comparisonLines(c: ComparisonCommon, nameA: string, nameB: string): [string, string][] {
+  return [
+    ['F (DFn, DFd)', c.f === null ? '—' : `${fmt(c.f)} (${c.dfn}, ${c.dfd})`],
+    ['P value', pText(c.p)],
+    ['Preferred (F test, α = 0.05)', c.f_preferred ?? '—'],
+    [`AICc ${nameA}`, fmt(c.aicc_a)],
+    [`AICc ${nameB}`, fmt(c.aicc_b)],
+    ['Difference in AICc', fmt(c.delta)],
+    [`Probability ${nameA} is correct`, pct(c.prob_a)],
+    [`Probability ${nameB} is correct`, pct(c.prob_b)],
+    ['Preferred (AICc)', c.preferred ?? '—'],
+  ]
+}
+
+function cmpRows(series: SeriesResult[]) {
+  const first = series.find((s) => s.comparison)?.comparison
+  if (!first) return null
+  const lines = series.map((s) => (s.comparison ? comparisonLines(s.comparison, 'A', 'B') : null))
+  const labels = comparisonLines(first, 'A', 'B').map(([k]) => k)
+  return (
+    <>
+      <tr key="cmp-legend"><td className="label" colSpan={series.length + 1}>
+        A = {first.a} ({first.k_a} params) · B = {first.b} ({first.k_b} params)
+        {first.f_note ? ` · ${first.f_note}` : ''}
+      </td></tr>
+      {labels.map((label, li) => (
+        <tr key={`cmp-${label}`}>
+          <td className="label">{label}</td>
+          {lines.map((l, i) => <td key={i}>{l ? l[li][1] : ''}</td>)}
+        </tr>
+      ))}
+    </>
+  )
+}
+
+function SharedTable({ c }: { c: NonNullable<AnalysisResult['comparison']> }) {
+  return (
+    <table className="compare-table">
+      <thead>
+        <tr><th colSpan={2}>Compare: does one curve fit all {c.data_sets} data sets? (null = shared curve, dashed grey)</th></tr>
+      </thead>
+      <tbody>
+        <tr><td className="label">Parameters: shared vs. separate</td><td>{c.k_shared} vs. {c.k_separate}</td></tr>
+        <tr><td className="label">Sum of squares: shared vs. separate</td><td>{fmt(c.sse_shared)} vs. {fmt(c.sse_separate)}</td></tr>
+        {comparisonLines(c, 'shared', 'separate').map(([k, v]) => (
+          <tr key={k}><td className="label">{k}</td><td>{v}</td></tr>
+        ))}
+      </tbody>
+    </table>
   )
 }

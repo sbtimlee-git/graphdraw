@@ -78,6 +78,14 @@ def render_xy(result: dict, style: dict | None = None, fmt: str = "png") -> byte
                     ax.fill_between(cx, lo, hi, color=color, alpha=0.12, lw=0, zorder=1)
                     ax.plot(cx, lo, color=color, lw=lw / 2, ls="--", zorder=1)
                     ax.plot(cx, hi, color=color, lw=lw / 2, ls="--", zorder=1)
+            alt = s.get("fit_alt")
+            if alt:
+                ax.plot(alt["curve_x"], alt["curve_y"], color=color, lw=lw * 0.8, ls=(0, (5, 3)), zorder=2)
+
+        shared = result.get("shared_fit")
+        if shared:
+            ax.plot(shared["curve_x"], shared["curve_y"], color="#777777", lw=lw, ls=(0, (5, 3)),
+                    zorder=2, label="Shared fit")
 
         if style.get("x_scale") == "log":
             ax.set_xscale("log")

@@ -231,3 +231,94 @@ def test_groups_api_and_export():
             r = c.post("/api/export_groups", json={**body, "format": fmt, "style": {"x_rotation": 30}})
             assert r.status_code == 200 and len(r.content) > 1000
     assert c.post("/api/analyze_groups", json={**col, "test": "bogus"}).status_code == 400
+
+
+# ---------------------------------------------------------------- v0.4: custom equations & model comparison
+from graphdraw_core.compare import aicc, compare_two  # noqa: E402
+from graphdraw_core.custom import EquationError, custom_model, parse_equation  # noqa: E402
+
+
+def test_custom_equation_matches_builtin():
+    x = np.linspace(0, 10, 25)
+    y = 3 * np.exp(-0.4 * x) + 1 + rng.normal(0, 0.05, x.size)
+    builtin = core.fit_model("one_phase_decay", x, y)
+    m = custom_model("Y = (Y0 - Plateau)*exp(-K*X) + Plateau", {"Y0": 4, "Plateau": 1, "K": 0.5})
+    assert m.params == ("Y0", "Plateau", "K")
+    mine = core.fit_model(m, x, y)
+    for a, b in zip(builtin.params, mine.params):
+        assert a.value == pytest.approx(b.value, rel=1e-4)
+        assert a.se == pytest.approx(b.se, rel=1e-3)
+    assert mine.sse == pytest.approx(builtin.sse, rel=1e-6)
+    # caret power, unicode minus, default initial values
+    lin = core.fit_model(custom_model("Y = A + B*X^2 − C*X"), x, 1 + 0.5 * x**2 - 2 * x)
+    assert [p.value for p in lin.params] == pytest.approx([1, 0.5, 2], abs=1e-6)
+
+
+@pytest.mark.parametrize("bad", [
+    "__import__('os').system('ls')", "X.__class__", "open(X)", "(lambda: X)()", "A*Y", "[X][0]*A",
+    "A if X else B", "exp(X, A)", "sum(X)*A", "A", "Y = ", "X*_secret",
+])
+def test_custom_equation_rejects_unsafe(bad):
+    with pytest.raises(EquationError):
+        parse_equation(bad)
+
+
+def test_compare_two_matches_statsmodels_nested_f():
+    sm = pytest.importorskip("statsmodels.api")
+    from statsmodels.stats.anova import anova_lm
+    x = np.repeat(np.linspace(0, 5, 12), 2)
+    y = 1 + 2 * x + 0.3 * x**2 + rng.normal(0, 0.8, x.size)
+    lin, quad = core.fit_model("linear", x, y).to_dict(), core.fit_model("poly2", x, y).to_dict()
+    c = compare_two("Linear", lin, "Quadratic", quad)
+    m1 = sm.OLS(y, sm.add_constant(x)).fit()
+    m2 = sm.OLS(y, sm.add_constant(np.column_stack([x, x**2]))).fit()
+    t = anova_lm(m1, m2)
+    assert c["f"] == pytest.approx(t["F"][1], rel=1e-6)
+    assert c["p"] == pytest.approx(t["Pr(>F)"][1], rel=1e-6)
+    assert c["f_preferred"] == "Quadratic"
+    # AICc by formula (K = params + 1)
+    n = x.size
+    for k, sse, key in ((2, lin["sse"], "aicc_a"), (3, quad["sse"], "aicc_b")):
+        K = k + 1
+        assert c[key] == pytest.approx(n * np.log(sse / n) + 2 * K + 2 * K * (K + 1) / (n - K - 1))
+    assert c["prob_a"] + c["prob_b"] == pytest.approx(1)
+    assert c["preferred"] == "Quadratic"
+    assert aicc(1.0, 3, 2) != aicc(1.0, 3, 2)  # NaN when n too small
+
+
+def _xy_body(series, **kw):
+    return {"x": list(np.linspace(0, 8, 9)), "series": series, "model": "linear", **kw}
+
+
+def test_compare_models_and_shared_api():
+    c = TestClient(app)
+    x = np.linspace(0, 8, 9)
+    ya = [[float(v + e), float(v - e)] for v, e in zip(2 * x + 1, rng.normal(0, 0.3, 9))]
+    yb = [[float(v + e), float(v - e)] for v, e in zip(3 * x + 4, rng.normal(0, 0.3, 9))]
+    r = c.post("/api/analyze", json=_xy_body([{"name": "A", "Y": ya}], model="custom",
+               custom_equation="Y = M*X + B", compare="models", compare_model="poly2"))
+    assert r.status_code == 200, r.text
+    s = r.json()["series"][0]
+    assert s["fit"]["equation"] == "Y = M*X + B" and s["fit_alt"]["model_id"] == "poly2"
+    assert s["comparison"]["k_a"] == 2 and s["comparison"]["k_b"] == 3
+    assert s["comparison"]["f_preferred"] == "User-defined equation"  # true model is linear
+
+    r = c.post("/api/analyze", json=_xy_body([{"name": "A", "Y": ya}, {"name": "B", "Y": yb}], compare="shared"))
+    body = r.json()
+    cmp_ = body["comparison"]
+    assert cmp_["kind"] == "shared" and cmp_["p"] < 1e-6 and cmp_["f_preferred"] == "Separate curves"
+    # hand check of the F ratio
+    sep = [s["fit"] for s in body["series"]]
+    ss_alt, df_alt = sum(f["sse"] for f in sep), sum(f["dof"] for f in sep)
+    sh = body["shared_fit"]
+    F = ((sh["sse"] - ss_alt) / (sh["dof"] - df_alt)) / (ss_alt / df_alt)
+    assert cmp_["f"] == pytest.approx(F)
+    r = c.post("/api/analyze", json=_xy_body([{"name": "A", "Y": ya}, {"name": "A2", "Y": ya}], compare="shared"))
+    assert r.json()["comparison"]["f_preferred"] == "One curve for all data sets"
+
+    # export with comparison curves, and invalid equation -> 400
+    r = c.post("/api/export", json={**_xy_body([{"name": "A", "Y": ya}, {"name": "B", "Y": yb}], compare="shared"),
+                                    "format": "png"})
+    assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
+    r = c.post("/api/analyze", json=_xy_body([{"name": "A", "Y": ya}], model="custom", custom_equation="os.system(X)"))
+    assert r.status_code == 400 and "not allowed" in r.json()["detail"]

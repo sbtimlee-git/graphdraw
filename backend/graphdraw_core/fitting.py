@@ -8,7 +8,7 @@ import numpy as np
 from scipy import stats
 from scipy.optimize import OptimizeWarning, curve_fit
 
-from .models import get_model
+from .models import Model, get_model
 
 
 class FitError(Exception):
@@ -74,7 +74,7 @@ def _jacobian(func, x: np.ndarray, p: np.ndarray) -> np.ndarray:
 
 
 def fit_model(
-    model_id: str,
+    model_id: str | Model,
     x,
     y,
     *,
@@ -83,7 +83,7 @@ def fit_model(
     x_range: tuple[float, float] | None = None,
     log_x_grid: bool = False,
 ) -> FitResult:
-    model = get_model(model_id)
+    model = model_id if isinstance(model_id, Model) else get_model(model_id)
     x = np.asarray(x, dtype=float)
     y = np.asarray(y, dtype=float)
     ok = np.isfinite(x) & np.isfinite(y)
@@ -105,15 +105,25 @@ def fit_model(
             pcov = np.full((k, k), np.inf)
             notes.append("Design matrix is singular (X values not distinct enough).")
     else:
-        p0 = model.guess(x, y)
-        try:
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                popt, pcov = curve_fit(model.func, x, y, p0=p0, maxfev=20000)
-            if any(issubclass(w.category, OptimizeWarning) for w in caught):
-                notes.append("Parameter covariance could not be estimated (ambiguous fit).")
-        except (RuntimeError, ValueError) as exc:
-            raise FitError(f"{model.name} fit did not converge: {exc}") from exc
+        p0 = np.asarray(model.guess(x, y), dtype=float)
+        # Retry from rescaled starting values if the first attempt fails
+        # (matters most for user-defined equations with naive guesses).
+        starts = [p0] + [p0 * f for f in (0.1, 10.0, -1.0)] + [p0 + 1.0]
+        last_exc: Exception | None = None
+        for start in starts:
+            try:
+                with warnings.catch_warnings(record=True) as caught:
+                    warnings.simplefilter("always")
+                    popt, pcov = curve_fit(model.func, x, y, p0=start, maxfev=20000)
+                if not np.all(np.isfinite(model.func(x, *popt))):
+                    raise ValueError("model is not finite at the best-fit values")
+                if any(issubclass(w.category, OptimizeWarning) for w in caught):
+                    notes.append("Parameter covariance could not be estimated (ambiguous fit).")
+                break
+            except (RuntimeError, ValueError, FloatingPointError, ZeroDivisionError, OverflowError) as exc:
+                last_exc = exc
+        else:
+            raise FitError(f"{model.name} fit did not converge: {last_exc}") from last_exc
 
     resid = y - model.func(x, *popt)
     sse = float(np.sum(resid**2))

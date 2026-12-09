@@ -83,6 +83,14 @@ export function GraphView({ result, band, title, xLabel, yLabel, style }: Props)
           name: `${s.name} fit`, hoverinfo: 'skip', showlegend: false,
         })
       }
+      if (s.fit_alt) {
+        // Comparison model: same color, dashed.
+        traces.push({
+          x: s.fit_alt.curve_x, y: s.fit_alt.curve_y, mode: 'lines',
+          line: { color, width: style.lineWidth * 0.8, dash: 'dash' },
+          name: `${s.name} (alt.)`, hoverinfo: 'skip', showlegend: false,
+        })
+      }
       if (style.points === 'individual') {
         traces.push({
           x: s.points.x, y: s.points.y, mode: 'markers', name: s.name, type: 'scatter',
@@ -101,6 +109,12 @@ export function GraphView({ result, band, title, xLabel, yLabel, style }: Props)
         })
       }
     })
+    if (result?.shared_fit) {
+      traces.push({
+        x: result.shared_fit.curve_x, y: result.shared_fit.curve_y, mode: 'lines',
+        line: { color: '#777', width: style.lineWidth, dash: 'dash' }, name: 'Shared fit', hoverinfo: 'skip',
+      })
+    }
     return traces
   }, [result, band, style])
 

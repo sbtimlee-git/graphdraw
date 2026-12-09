@@ -39,6 +39,10 @@ class AnalyzeIn(BaseModel):
     x_scale: Literal["linear", "log"] = "linear"
     error: Literal["sd", "sem", "none"] = "sem"
     conf_level: float = Field(0.95, gt=0, lt=1)
+    custom_equation: str = Field("", max_length=400)
+    custom_initial: dict[str, float | None] = {}
+    compare: Literal["none", "models", "shared"] = "none"
+    compare_model: str = "none"
 
 
 class SeriesStyleIn(BaseModel):
@@ -77,14 +81,20 @@ MIME = {"png": "image/png", "svg": "image/svg+xml", "pdf": "application/pdf"}
 
 
 def _run(req: AnalyzeIn) -> dict:
-    if req.model != "none" and req.model not in core.MODELS:
-        raise HTTPException(400, f"Unknown model '{req.model}'")
-    return core.run_xy_analysis(core.XYAnalysisRequest(
-        x=req.x,
-        series=[core.SeriesInput(**s.model_dump()) for s in req.series],
-        model=req.model, x_transform=req.x_transform,
-        error=req.error, conf_level=req.conf_level, x_scale=req.x_scale,
-    ))
+    for m in (req.model, req.compare_model):
+        if m not in ("none", "custom") and m not in core.MODELS:
+            raise HTTPException(400, f"Unknown model '{m}'")
+    try:
+        return core.run_xy_analysis(core.XYAnalysisRequest(
+            x=req.x,
+            series=[core.SeriesInput(**s.model_dump()) for s in req.series],
+            model=req.model, x_transform=req.x_transform,
+            error=req.error, conf_level=req.conf_level, x_scale=req.x_scale,
+            custom_equation=req.custom_equation, custom_initial=req.custom_initial,
+            compare=req.compare, compare_model=req.compare_model,
+        ))
+    except ValueError as exc:  # e.g. invalid user-defined equation
+        raise HTTPException(400, str(exc)) from exc
 
 
 @app.get("/api/health")

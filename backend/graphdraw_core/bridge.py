@@ -28,8 +28,11 @@ def _series(s: dict) -> SeriesInput:
 
 def _request(body: dict) -> XYAnalysisRequest:
     model = body.get("model", "none")
-    if model != "none" and model not in MODELS:
-        raise ValueError(f"Unknown model '{model}'")
+    for m in (model, body.get("compare_model", "none")):
+        if m not in ("none", "custom") and m not in MODELS:
+            raise ValueError(f"Unknown model '{m}'")
+    if body.get("compare", "none") not in ("none", "models", "shared"):
+        raise ValueError("compare must be 'none', 'models' or 'shared'")
     if body.get("x_transform", "none") not in ("none", "log10"):
         raise ValueError("x_transform must be 'none' or 'log10'")
     if body.get("error", "sem") not in ("sd", "sem", "none"):
@@ -44,6 +47,10 @@ def _request(body: dict) -> XYAnalysisRequest:
         error=body.get("error", "sem"),
         conf_level=float(body.get("conf_level", 0.95)),
         x_scale="log" if body.get("x_scale") == "log" else "linear",
+        custom_equation=str(body.get("custom_equation") or ""),
+        custom_initial=dict(body.get("custom_initial") or {}),
+        compare=body.get("compare", "none"),
+        compare_model=body.get("compare_model", "none"),
     )
 
 

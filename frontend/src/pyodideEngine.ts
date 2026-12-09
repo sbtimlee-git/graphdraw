@@ -83,7 +83,7 @@ async function call<T>(fn: (b: PyProxy, py: Pyodide) => Promise<T> | T): Promise
     return await fn(bridge, py)
   } catch (e) {
     const lines = String((e as Error).message ?? e).trim().split('\n')
-    throw new Error(lines[lines.length - 1])
+    throw new Error(lines[lines.length - 1].replace(/^[\w.]*(EquationError|ValueError):\s*/, ''))
   }
 }
 

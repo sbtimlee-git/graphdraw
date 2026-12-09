@@ -1,6 +1,6 @@
 // Project state: the single JSON document that is saved/loaded (web: download,
 // desktop: local file). Keep it plain data so the format stays portable.
-import type { AnalyzeRequest, Band, CellData, ErrorKind, GroupsRequest, Num, XTransform } from './api'
+import type { AnalyzeRequest, Band, CellData, CompareMode, ErrorKind, GroupsRequest, Num, XTransform } from './api'
 
 /** Prism-style XY table formats. */
 export type TableFormat = 'replicates' | 'mean_sd_n' | 'mean_sem_n'
@@ -88,6 +88,24 @@ const GROUP_SETTINGS = {
   showPoints: true,
   showNs: false,
   xRotation: 0,
+  // v0.4: user-defined equation + model comparison (XY)
+  customEq: 'Y = Span*exp(-K*X) + Plateau',
+  customInit: {} as Record<string, string>,
+  compare: 'none' as CompareMode,
+  compareModel: 'none',
+}
+
+const EQ_FUNCS = new Set(['exp', 'ln', 'log', 'log10', 'log2', 'sqrt', 'abs', 'sin', 'cos', 'tan', 'arctan', 'atan',
+  'tanh', 'sinh', 'cosh', 'erf', 'pi', 'e', 'X', 'x', 'Y', 'y'])
+
+/** Parameter names of a user-defined equation, in order of appearance (UI only; the core re-validates). */
+export function equationParams(eq: string): string[] {
+  const body = eq.replace(/^\s*[Yy]\s*=/, '')
+  const out: string[] = []
+  for (const m of body.matchAll(/[A-Za-z][A-Za-z0-9_]*/g)) {
+    if (!EQ_FUNCS.has(m[0]) && !out.includes(m[0])) out.push(m[0])
+  }
+  return out
 }
 
 export interface Project {
@@ -100,6 +118,10 @@ export interface Project {
   showPoints: boolean
   showNs: boolean
   xRotation: number
+  customEq: string
+  customInit: Record<string, string>
+  compare: CompareMode
+  compareModel: string
   format: TableFormat
   xTitle: string
   groups: string[] // data set names (one header block each)
@@ -228,6 +250,15 @@ export function buildRequest(p: Project): AnalyzeRequest {
     x_transform: p.xTransform,
     x_scale: p.style.xScale,
     error: p.error,
+    ...(p.model === 'custom' || (p.compare === 'models' && p.compareModel === 'custom')
+      ? {
+        custom_equation: p.customEq,
+        custom_initial: Object.fromEntries(equationParams(p.customEq).map((k) => [k, parseCell(p.customInit[k] ?? '')])),
+      }
+      : {}),
+    ...(p.model !== 'none' && p.compare !== 'none'
+      ? { compare: p.compare, compare_model: p.compare === 'models' ? p.compareModel : 'none' }
+      : {}),
   }
 }
 

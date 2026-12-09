@@ -6,7 +6,10 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .data import flatten_points, summarize_replicates, transform_x
+from .compare import compare_shared, compare_two
+from .custom import custom_model
 from .fitting import FitError, _clean, fit_model
+from .models import Model, get_model
 
 
 @dataclass
@@ -36,6 +39,13 @@ class XYAnalysisRequest:
     x_scale: str = "linear"  # "linear" | "log" (affects curve sampling only)
     conf_level: float = 0.95
     extra: dict = field(default_factory=dict)
+    # User-defined equation (used when model or compare_model == "custom").
+    custom_equation: str = ""
+    custom_initial: dict = field(default_factory=dict)
+    # "none" | "models" (model vs compare_model, per data set) |
+    # "shared" (one curve for all data sets vs separate curves)
+    compare: str = "none"
+    compare_model: str = "none"
 
 
 def _arr(values, length: int | None = None) -> np.ndarray:
@@ -58,10 +68,23 @@ def _summary_from_stats(s: SeriesInput, rows: int) -> dict[str, np.ndarray]:
     return {"mean": mean, "sd": sd, "sem": sem, "n": n}
 
 
+def resolve_model(model_id: str, req: XYAnalysisRequest) -> Model:
+    if model_id == "custom":
+        return custom_model(req.custom_equation, req.custom_initial)
+    return get_model(model_id)
+
+
 def run_xy_analysis(req: XYAnalysisRequest) -> dict:
     x = transform_x(_arr(req.x), req.x_transform)
     rows = len(x)
     out_series = []
+    model = resolve_model(req.model, req) if req.model != "none" else None
+    alt = None
+    if req.compare == "models" and req.compare_model not in ("none", "", req.model) and model is not None:
+        alt = resolve_model(req.compare_model, req)
+    pooled_x: list[np.ndarray] = []
+    pooled_y: list[np.ndarray] = []
+    fit_kw = {"conf_level": req.conf_level, "log_x_grid": req.x_scale == "log"}
     for s in req.series:
         if s.mean is not None:
             summ = _summary_from_stats(s, rows)
@@ -84,12 +107,36 @@ def run_xy_analysis(req: XYAnalysisRequest) -> dict:
             "fit": None,
             "fit_error": None,
         }
-        if req.model != "none":
+        if model is not None:
             try:
-                entry["fit"] = fit_model(req.model, xs, ys, conf_level=req.conf_level,
-                                         log_x_grid=req.x_scale == "log").to_dict()
+                entry["fit"] = fit_model(model, xs, ys, **fit_kw).to_dict()
             except FitError as exc:
                 entry["fit_error"] = str(exc)
+        if alt is not None:
+            entry["fit_alt"] = None
+            try:
+                entry["fit_alt"] = fit_model(alt, xs, ys, **fit_kw).to_dict()
+            except FitError as exc:
+                entry["fit_alt_error"] = str(exc)
+            if entry["fit"] and entry["fit_alt"]:
+                entry["comparison"] = compare_two(model.name, entry["fit"], alt.name, entry["fit_alt"])
+        if entry["fit"]:
+            pooled_x.append(xs)
+            pooled_y.append(ys)
         out_series.append(entry)
-    return _clean({"model": req.model, "x_transform": req.x_transform,
-                   "error": req.error, "series": out_series})
+
+    out = {"model": req.model, "x_transform": req.x_transform, "error": req.error, "series": out_series}
+    if model is not None and req.compare == "models" and alt is not None:
+        out["compare_names"] = [model.name, alt.name]
+    if model is not None and req.compare == "shared":
+        fitted = [s["fit"] for s in out_series if s["fit"]]
+        if len(fitted) < 2:
+            out["comparison_error"] = "Need at least two fitted data sets to compare."
+        else:
+            try:
+                shared = fit_model(model, np.concatenate(pooled_x), np.concatenate(pooled_y), **fit_kw).to_dict()
+                out["shared_fit"] = shared
+                out["comparison"] = compare_shared(shared, fitted)
+            except FitError as exc:
+                out["comparison_error"] = f"Shared fit failed: {exc}"
+    return _clean(out)

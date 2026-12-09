@@ -64,5 +64,8 @@ npm run dev                    # http://localhost:5173 (/api 는 8000으로 프�
   - Grouped: two-way ANOVA (Type III, 불균형 OK) + 행별 Šídák/Tukey
   - Raw values 또는 Mean/SD(SEM)/N 입력, bar / scatter-dot, 유의성 브래킷(* ~ ****, ns)
   - 통계값은 scipy·statsmodels와 교차검증 (`backend/tests`)
-- v0.4: 모델 비교 (F-test/AICc), 사용자 정의 수식
+- ~~v0.4: 모델 비교 (F-test/AICc), 사용자 정의 수식~~ ✅
+  - Compare: 두 모델 비교(extra sum-of-squares F test — nested일 때, AICc + 각 모델이 맞을 확률), “한 곡선이 모든 데이터셋에 맞는가?” (shared vs separate)
+  - User-defined equation: `Y = Span*exp(-K*X) + Plateau` 처럼 입력, X 외의 이름은 자동으로 파라미터, 초기값 지정 가능 (AST 화이트리스트로 안전하게 평가)
+  - F/P 값은 statsmodels `anova_lm`과 교차검증
 - Desktop: Tauri + PyInstaller sidecar (`VITE_API_BASE` 를 로컬 sidecar 주소로)

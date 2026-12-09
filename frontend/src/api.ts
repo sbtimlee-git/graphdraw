@@ -53,6 +53,47 @@ export interface SeriesResult {
   points: { x: number[]; y: number[] }
   fit: FitResult | null
   fit_error: string | null
+  fit_alt?: FitResult | null
+  fit_alt_error?: string
+  comparison?: ModelComparison
+}
+
+/** Extra sum-of-squares F test + AICc (see graphdraw_core/compare.py). */
+export interface ComparisonCommon {
+  n: number
+  f: Num
+  dfn: number | null
+  dfd: number | null
+  p: Num
+  f_preferred: string | null
+  aicc_a: Num
+  aicc_b: Num
+  delta: Num
+  prob_a: Num
+  prob_b: Num
+  preferred: string | null
+}
+export interface ModelComparison extends ComparisonCommon {
+  kind: 'models'
+  a: string
+  b: string
+  k_a: number
+  k_b: number
+  sse_a: Num
+  sse_b: Num
+  df_a: number
+  df_b: number
+  f_note: string | null
+}
+export interface SharedComparison extends ComparisonCommon {
+  kind: 'shared'
+  k_shared: number
+  k_separate: number
+  data_sets: number
+  sse_shared: Num
+  df_shared: number
+  sse_separate: Num
+  df_separate: number
 }
 
 export interface AnalysisResult {
@@ -60,7 +101,13 @@ export interface AnalysisResult {
   x_transform: string
   error: string
   series: SeriesResult[]
+  compare_names?: [string, string]
+  shared_fit?: FitResult
+  comparison?: SharedComparison
+  comparison_error?: string
 }
+
+export type CompareMode = 'none' | 'models' | 'shared'
 
 export type XTransform = 'none' | 'log10'
 export type ErrorKind = 'sem' | 'sd' | 'none'
@@ -79,6 +126,10 @@ export interface AnalyzeRequest {
   x_transform: XTransform
   x_scale: 'linear' | 'log'
   error: ErrorKind
+  custom_equation?: string
+  custom_initial?: Record<string, number | null>
+  compare?: CompareMode
+  compare_model?: string
 }
 
 export interface Style {

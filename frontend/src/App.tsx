@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, ENGINE, type AnalysisResult, type GroupResult, type Style, type Band, type ErrorKind, type ExportFormat, type ModelInfo, type XTransform } from './api'
+import { api, ENGINE, type AnalysisResult, type GroupResult, type Style, type Band, type ErrorKind, type CompareMode, type ExportFormat, type ModelInfo, type XTransform } from './api'
 import { subscribeStatus } from './pyodideEngine'
 import { DataGrid } from './components/DataGrid'
 import { StylePanel } from './components/StylePanel'
@@ -9,7 +9,7 @@ import { ResultsTable } from './components/ResultsTable'
 import { BarGraph } from './components/BarGraph'
 import { GroupResults } from './components/GroupResults'
 import {
-  alignStyle, blankProject, buildGroupsRequest, buildRequest, COLUMN_TESTS, defaultGroupName, FORMAT_LABELS,
+  alignStyle, blankProject, equationParams, buildGroupsRequest, buildRequest, COLUMN_TESTS, defaultGroupName, FORMAT_LABELS,
   GROUPED_TESTS, parseCell, projectFromGrid, reshape, sampleColumnProject, sampleGroupedProject, sampleProject,
   sampleSummaryProject, TABLE_LABELS, withDefaults, type GroupError, type Project,
 } from './project'
@@ -235,6 +235,7 @@ export default function App() {
             {models.map((m) => (
               <option key={m.id} value={m.id}>{m.name}</option>
             ))}
+            <option value="custom">User-defined equation…</option>
           </select>
           <select value={project.xTransform} onChange={(e) => set('xTransform', e.target.value as XTransform)}>
             <option value="none">X as is</option>
@@ -250,6 +251,22 @@ export default function App() {
             <option value="confidence">95% confidence band</option>
             <option value="prediction">95% prediction band</option>
           </select>
+          <select value={project.compare} onChange={(e) => set('compare', e.target.value as CompareMode)}
+            disabled={project.model === 'none'} title="Compare fits (extra sum-of-squares F test and AICc)">
+            <option value="none">No comparison</option>
+            <option value="models">Compare with another model</option>
+            <option value="shared">One curve for all data sets?</option>
+          </select>
+          {project.compare === 'models' && project.model !== 'none' && (
+            <select value={project.compareModel} onChange={(e) => set('compareModel', e.target.value)}
+              title="Alternative model (drawn dashed)">
+              <option value="none" disabled>vs. model…</option>
+              {models.filter((m) => m.id !== project.model).map((m) => (
+                <option key={m.id} value={m.id}>vs. {m.name}</option>
+              ))}
+              {project.model !== 'custom' && <option value="custom">vs. User-defined equation</option>}
+            </select>
+          )}
           </>) : (<>
             <select value={project.test} onChange={(e) => set('test', e.target.value)} title="Statistical test">
               {(project.tableType === 'column' ? COLUMN_TESTS : GROUPED_TESTS).map(([id, label]) => (
@@ -294,6 +311,25 @@ export default function App() {
         </section>
       </header>
 
+      {isXY && (project.model === 'custom' || (project.compare === 'models' && project.compareModel === 'custom')) && (
+        <div className="custom-eq">
+          <label>
+            Equation
+            <input className="eq" value={project.customEq} spellCheck={false}
+              onChange={(e) => set('customEq', e.target.value)} placeholder="Y = Span*exp(-K*X) + Plateau" />
+          </label>
+          {equationParams(project.customEq).map((k) => (
+            <label key={k} className="init">
+              {k}
+              <input value={project.customInit[k] ?? ''} placeholder="1"
+                onChange={(e) => set('customInit', { ...project.customInit, [k]: e.target.value })} />
+            </label>
+          ))}
+          <span className="hint">
+            Use X and any parameter names · + − * / ^ · exp ln log10 sqrt abs sin cos erf … · initial values (blank = 1)
+          </span>
+        </div>
+      )}
       {engineStatus && <div className="loading"><span className="spinner" />{engineStatus}</div>}
       {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
       {isXY && model?.note && project.model !== 'none' && <div className="note">ℹ {model.note}</div>}
