@@ -58,7 +58,7 @@ npm run dev                    # http://localhost:5173 (/api 는 8000으로 프�
 6. PNG/SVG/PDF(300 dpi, SVG 텍스트 편집 가능), Results CSV, 프로젝트 JSON 저장
 
 ## 로드맵
-- v0.2: 축 범위/로그축/스타일 패널, 잔차 플롯
+- ~~v0.2: 축 범위/로그축/스타일 패널, 잔차 플롯~~ ✅ (Graph style 패널, Residual plot, [X] vs response 4PL)
 - v0.3: Column/Grouped 테이블, t-test·ANOVA, 유의성 표시
 - v0.4: 모델 비교 (F-test/AICc), 사용자 정의 수식
 - Desktop: Tauri + PyInstaller sidecar (`VITE_API_BASE` 를 로컬 sidecar 주소로)

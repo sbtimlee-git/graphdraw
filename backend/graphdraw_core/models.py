@@ -73,6 +73,18 @@ def _four_pl_guess(x, y):
     return [bottom, top, _x_at_half(x, y, (bottom + top) / 2), _slope_sign(x, y)]
 
 
+def four_pl_raw(x, bottom, top, ec50, hill):
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        return bottom + (top - bottom) / (1.0 + (np.abs(ec50) / x) ** hill)
+
+
+def _four_pl_raw_guess(x, y):
+    bottom, top = float(np.min(y)), float(np.max(y))
+    pos = x > 0
+    ec50 = _x_at_half(x[pos], y[pos], (bottom + top) / 2) if pos.any() else 1.0
+    return [bottom, top, ec50 or 1.0, _slope_sign(np.log10(x[pos]), y[pos]) if pos.sum() > 1 else 1.0]
+
+
 def exp_growth(x, y0, k):
     return y0 * np.exp(k * x)
 
@@ -124,6 +136,11 @@ MODELS: dict[str, Model] = {
               ("Bottom", "Top", "LogEC50", "HillSlope"), four_pl, _four_pl_guess,
               derived=lambda p: {"EC50": 10.0 ** p["LogEC50"]},
               note="X must be log10(concentration). Use the log10 X transform for raw doses."),
+        Model("4pl_raw", "Sigmoidal 4PL ([X] vs response, variable slope)",
+              "Y = Bottom + (Top−Bottom)/(1+(EC50/X)^HillSlope)",
+              ("Bottom", "Top", "EC50", "HillSlope"), four_pl_raw, _four_pl_raw_guess,
+              derived=lambda p: {"LogEC50": float(np.log10(p["EC50"]))} if p["EC50"] > 0 else {},
+              note="X = raw concentration (> 0). Combine with a Log10 X axis in Graph style."),
         Model("exp_growth", "Exponential growth", "Y = Y0·exp(K·X)",
               ("Y0", "K"), exp_growth, _exp_growth_guess,
               derived=lambda p: {"DoublingTime": LN2 / p["K"]} if p["K"] else {}),

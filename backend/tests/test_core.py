@@ -128,3 +128,12 @@ def test_styled_export_and_residuals():
              "legend": True, "series": [{"color": "#00aa00", "marker": "diamond"}], "x_min": 0.05}
     r = c.post("/api/export", json={**mm, "format": "svg", "style": style})
     assert r.status_code == 200 and b"#00aa00" in r.content
+
+
+def test_4pl_raw_matches_log_form():
+    d = np.repeat(np.logspace(-9, -4, 11), 3)
+    y = four_pl(np.log10(d), 5, 100, -6.5, 1.2) + rng.normal(0, 3, d.size)
+    raw = core.fit_model("4pl_raw", d, y, log_x_grid=True)
+    log = core.fit_model("4pl", np.log10(d), y)
+    assert raw.derived["LogEC50"] == pytest.approx({p.name: p.value for p in log.params}["LogEC50"], abs=1e-3)
+    assert raw.r_squared == pytest.approx(log.r_squared, abs=1e-6)
