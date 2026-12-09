@@ -1,5 +1,7 @@
-// Typed client for the FastAPI backend. In desktop mode the same calls go to
+// Typed client for the analysis engine. In desktop mode the HTTP calls go to
 // the bundled local sidecar, so nothing here needs to change.
+import { pyodideEngine } from './pyodideEngine'
+
 const BASE = import.meta.env.VITE_API_BASE ?? ''
 
 export type Num = number | null
@@ -98,7 +100,7 @@ async function json<T>(res: Response): Promise<T> {
   return res.json() as Promise<T>
 }
 
-export const api = {
+export const httpEngine = {
   models: () => fetch(`${BASE}/api/models`).then((r) => json<ModelInfo[]>(r)),
 
   upload: (file: File) => {
@@ -125,3 +127,8 @@ export const api = {
     return res.blob()
   },
 }
+
+// VITE_ENGINE=pyodide -> Python core runs in the browser (GitHub Pages build).
+// Otherwise -> FastAPI server (local dev, or the desktop sidecar).
+export const ENGINE: 'http' | 'pyodide' = import.meta.env.VITE_ENGINE === 'pyodide' ? 'pyodide' : 'http'
+export const api = ENGINE === 'pyodide' ? pyodideEngine : httpEngine

@@ -65,3 +65,7 @@ button:disabled { opacity: .45; cursor: default; }
 .results tr.section td { font-weight: 700; background: #fafbfc; text-align: left; padding-top: 8px; }
 .warn { color: #a15c00; font-size: 12px; }
 tr.warn td { color: #a15c00; }
+
+.loading { display: flex; align-items: center; gap: 10px; background: #fff8e1; color: #6b4e00; padding: 6px 16px; font-size: 13px; }
+.spinner { width: 14px; height: 14px; border: 2px solid #e0c060; border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

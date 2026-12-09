@@ -70,3 +70,21 @@ def test_api_roundtrip():
     for fmt in ("png", "svg", "pdf"):
         r = c.post("/api/export", json={**body, "format": fmt, "style": {"band": "confidence"}})
         assert r.status_code == 200 and len(r.content) > 1000
+
+
+def test_bridge_matches_api():
+    import base64
+    import json
+
+    from prismlike_core import bridge
+
+    body = {"x": [1, 2, 3, 4, 5], "series": [{"name": "A", "Y": [[2.1], [3.9], [6.2], [7.8], [10.1]]}],
+            "model": "linear"}
+    res = json.loads(bridge.analyze_json(json.dumps(body)))
+    assert res["series"][0]["fit"]["params"][0]["value"] == pytest.approx(2, abs=0.1)
+    png = base64.b64decode(bridge.export_b64(json.dumps({**body, "format": "png", "style": {"dpi": 72}})))
+    assert png[:4] == b"\x89PNG"
+    grid = json.loads(bridge.upload_json(b"X,Y\n1,2\n3,4\n", "a.csv"))
+    assert grid["rows"] == [[1.0, 2.0], [3.0, 4.0]]
+    with pytest.raises(ValueError):
+        bridge.analyze_json(json.dumps({**body, "model": "nope"}))

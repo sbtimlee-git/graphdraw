@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, type AnalysisResult, type Band, type ErrorKind, type ExportFormat, type ModelInfo, type XTransform } from './api'
+import { api, ENGINE, type AnalysisResult, type Band, type ErrorKind, type ExportFormat, type ModelInfo, type XTransform } from './api'
+import { subscribeStatus } from './pyodideEngine'
 import { DataGrid } from './components/DataGrid'
 import { GraphView } from './components/GraphView'
 import { ResultsTable } from './components/ResultsTable'
@@ -27,8 +28,12 @@ export default function App() {
   const model = models.find((m) => m.id === project.model)
   const set = <K extends keyof Project>(k: K, v: Project[K]) => setProject((p) => ({ ...p, [k]: v }))
 
+  const [engineStatus, setEngineStatus] = useState<string | null>(null)
+
+  useEffect(() => (ENGINE === 'pyodide' ? subscribeStatus(setEngineStatus) : undefined), [])
+
   useEffect(() => {
-    api.models().then(setModels).catch((e: Error) => setError(`Backend unreachable: ${e.message}`))
+    api.models().then(setModels).catch((e: Error) => setError(`Engine unavailable: ${e.message}`))
   }, [])
 
   // Live recalculation (debounced): edit data -> fit -> graph, like Prism.
@@ -155,6 +160,7 @@ export default function App() {
         </section>
       </header>
 
+      {engineStatus && <div className="loading"><span className="spinner" />{engineStatus}</div>}
       {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
       {model?.note && project.model !== 'none' && <div className="note">ℹ {model.note}</div>}
 

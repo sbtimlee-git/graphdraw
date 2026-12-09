@@ -1,0 +1,62 @@
+"""JSON-in / JSON-out entry points that mirror the HTTP API.
+
+Used when the core runs *inside the browser* via Pyodide (static hosting such
+as GitHub Pages) — and later by a desktop shell — so every frontend talks to
+the exact same Python code, with or without a server.
+"""
+from __future__ import annotations
+
+import base64
+import json
+
+from .analysis import SeriesInput, XYAnalysisRequest, run_xy_analysis
+from .data import read_table, to_grid
+from .models import MODELS, list_models
+from .plotting import render_xy
+
+_STYLE_KEYS = {"title", "x_label", "y_label", "band", "x_min", "x_max",
+               "y_min", "y_max", "width", "height", "dpi"}
+
+
+def _request(body: dict) -> XYAnalysisRequest:
+    model = body.get("model", "none")
+    if model != "none" and model not in MODELS:
+        raise ValueError(f"Unknown model '{model}'")
+    if body.get("x_transform", "none") not in ("none", "log10"):
+        raise ValueError("x_transform must be 'none' or 'log10'")
+    if body.get("error", "sem") not in ("sd", "sem", "none"):
+        raise ValueError("error must be 'sd', 'sem' or 'none'")
+    if not body.get("series"):
+        raise ValueError("At least one Y series is required")
+    return XYAnalysisRequest(
+        x=body["x"],
+        series=[SeriesInput(s["name"], s["Y"]) for s in body["series"]],
+        model=model,
+        x_transform=body.get("x_transform", "none"),
+        error=body.get("error", "sem"),
+        conf_level=float(body.get("conf_level", 0.95)),
+    )
+
+
+def models_json() -> str:
+    return json.dumps(list_models())
+
+
+def analyze_json(body_json: str) -> str:
+    return json.dumps(run_xy_analysis(_request(json.loads(body_json))))
+
+
+def upload_json(content, filename: str) -> str:
+    if hasattr(content, "to_bytes"):  # Pyodide JsProxy of a Uint8Array
+        content = content.to_bytes()
+    return json.dumps(to_grid(read_table(bytes(content), filename)))
+
+
+def export_b64(body_json: str) -> str:
+    body = json.loads(body_json)
+    fmt = body.get("format", "png")
+    if fmt not in ("png", "svg", "pdf"):
+        raise ValueError("format must be png, svg or pdf")
+    style = {k: v for k, v in (body.get("style") or {}).items() if k in _STYLE_KEYS}
+    data = render_xy(run_xy_analysis(_request(body)), style, fmt)
+    return base64.b64encode(data).decode("ascii")
