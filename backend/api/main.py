@@ -1,0 +1,93 @@
+"""FastAPI layer — a thin HTTP wrapper around prismlike_core (no math here)."""
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+import prismlike_core as core
+
+app = FastAPI(title="PrismLike API", version="0.1.0")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+class SeriesIn(BaseModel):
+    name: str
+    Y: list[list[float | None]]
+
+
+class AnalyzeIn(BaseModel):
+    x: list[float | None]
+    series: list[SeriesIn] = Field(min_length=1)
+    model: str = "none"
+    x_transform: Literal["none", "log10"] = "none"
+    error: Literal["sd", "sem", "none"] = "sem"
+    conf_level: float = Field(0.95, gt=0, lt=1)
+
+
+class StyleIn(BaseModel):
+    title: str | None = None
+    x_label: str | None = None
+    y_label: str | None = None
+    band: Literal["none", "confidence", "prediction"] = "none"
+    x_min: float | None = None
+    x_max: float | None = None
+    y_min: float | None = None
+    y_max: float | None = None
+    width: float = 4.5
+    height: float = 3.6
+    dpi: int = Field(300, ge=72, le=1200)
+
+
+class ExportIn(AnalyzeIn):
+    style: StyleIn = StyleIn()
+    format: Literal["png", "svg", "pdf"] = "png"
+
+
+MIME = {"png": "image/png", "svg": "image/svg+xml", "pdf": "application/pdf"}
+
+
+def _run(req: AnalyzeIn) -> dict:
+    if req.model != "none" and req.model not in core.MODELS:
+        raise HTTPException(400, f"Unknown model '{req.model}'")
+    return core.run_xy_analysis(core.XYAnalysisRequest(
+        x=req.x,
+        series=[core.SeriesInput(s.name, s.Y) for s in req.series],
+        model=req.model, x_transform=req.x_transform,
+        error=req.error, conf_level=req.conf_level,
+    ))
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+@app.get("/api/models")
+def models():
+    return core.list_models()
+
+
+@app.post("/api/upload")
+async def upload(file: UploadFile = File(...)):
+    try:
+        df = core.read_table(await file.read(), file.filename or "data.csv")
+    except Exception as exc:  # noqa: BLE001 - report any parse error to the user
+        raise HTTPException(400, f"Could not read file: {exc}") from exc
+    return core.to_grid(df)
+
+
+@app.post("/api/analyze")
+def analyze(req: AnalyzeIn):
+    return _run(req)
+
+
+@app.post("/api/export")
+def export(req: ExportIn):
+    result = _run(req)
+    data = core.render_xy(result, req.style.model_dump(), req.format)
+    return Response(data, media_type=MIME[req.format],
+                    headers={"Content-Disposition": f'attachment; filename="graph.{req.format}"'})

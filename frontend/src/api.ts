@@ -1,0 +1,127 @@
+// Typed client for the FastAPI backend. In desktop mode the same calls go to
+// the bundled local sidecar, so nothing here needs to change.
+const BASE = import.meta.env.VITE_API_BASE ?? ''
+
+export type Num = number | null
+
+export interface ModelInfo {
+  id: string
+  name: string
+  equation: string
+  params: string[]
+  note: string
+}
+
+export interface ParamEstimate {
+  name: string
+  value: Num
+  se: Num
+  ci_low: Num
+  ci_high: Num
+}
+
+export interface FitResult {
+  model_id: string
+  equation: string
+  params: ParamEstimate[]
+  derived: Record<string, Num>
+  r_squared: Num
+  sse: Num
+  sy_x: Num
+  n: number
+  dof: number
+  conf_level: number
+  curve_x: Num[]
+  curve_y: Num[]
+  conf_low: Num[]
+  conf_high: Num[]
+  pred_low: Num[]
+  pred_high: Num[]
+  warnings: string[]
+}
+
+export interface SeriesResult {
+  name: string
+  x: Num[]
+  mean: Num[]
+  err: Num[]
+  n: number[]
+  points: { x: number[]; y: number[] }
+  fit: FitResult | null
+  fit_error: string | null
+}
+
+export interface AnalysisResult {
+  model: string
+  x_transform: string
+  error: string
+  series: SeriesResult[]
+}
+
+export type XTransform = 'none' | 'log10'
+export type ErrorKind = 'sem' | 'sd' | 'none'
+export type Band = 'none' | 'confidence' | 'prediction'
+export type ExportFormat = 'png' | 'svg' | 'pdf'
+
+export interface AnalyzeRequest {
+  x: Num[]
+  series: { name: string; Y: Num[][] }[]
+  model: string
+  x_transform: XTransform
+  error: ErrorKind
+}
+
+export interface Style {
+  title?: string
+  x_label?: string
+  y_label?: string
+  band: Band
+  dpi: number
+}
+
+export interface Grid {
+  columns: string[]
+  rows: Num[][]
+}
+
+async function json<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    let msg = `${res.status} ${res.statusText}`
+    try {
+      const body = await res.json()
+      msg = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail)
+    } catch {
+      /* keep status text */
+    }
+    throw new Error(msg)
+  }
+  return res.json() as Promise<T>
+}
+
+export const api = {
+  models: () => fetch(`${BASE}/api/models`).then((r) => json<ModelInfo[]>(r)),
+
+  upload: (file: File) => {
+    const fd = new FormData()
+    fd.append('file', file)
+    return fetch(`${BASE}/api/upload`, { method: 'POST', body: fd }).then((r) => json<Grid>(r))
+  },
+
+  analyze: (req: AnalyzeRequest, signal?: AbortSignal) =>
+    fetch(`${BASE}/api/analyze`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+      signal,
+    }).then((r) => json<AnalysisResult>(r)),
+
+  export: async (req: AnalyzeRequest, style: Style, format: ExportFormat): Promise<Blob> => {
+    const res = await fetch(`${BASE}/api/export`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...req, style, format }),
+    })
+    if (!res.ok) await json(res)
+    return res.blob()
+  },
+}
