@@ -12,11 +12,12 @@ import json
 from .analysis import SeriesInput, XYAnalysisRequest, run_xy_analysis
 from .data import read_table, to_grid
 from .models import MODELS, list_models
-from .plotting import render_xy
+from .groups import analyze_groups
+from .plotting import render_groups, render_xy
 
 _STYLE_KEYS = {"title", "x_label", "y_label", "band", "x_min", "x_max",
                "y_min", "y_max", "width", "height", "dpi", "x_scale", "y_scale",
-               "points", "marker_size", "line_width", "legend", "series"}
+               "points", "marker_size", "line_width", "legend", "series", "x_rotation"}
 
 
 def _series(s: dict) -> SeriesInput:
@@ -68,3 +69,17 @@ def export_b64(body_json: str) -> str:
     style = {k: v for k, v in (body.get("style") or {}).items() if k in _STYLE_KEYS}
     data = render_xy(run_xy_analysis(_request(body)), style, fmt)
     return base64.b64encode(data).decode("ascii")
+
+
+def analyze_groups_json(body_json: str) -> str:
+    """Column / Grouped tables (``table_type`` = "column" | "grouped")."""
+    return json.dumps(analyze_groups(json.loads(body_json)))
+
+
+def export_groups_b64(body_json: str) -> str:
+    body = json.loads(body_json)
+    fmt = body.get("format", "png")
+    if fmt not in ("png", "svg", "pdf"):
+        raise ValueError("format must be png, svg or pdf")
+    style = {k: v for k, v in (body.get("style") or {}).items() if k in _STYLE_KEYS}
+    return base64.b64encode(render_groups(analyze_groups(body), style, fmt)).decode("ascii")

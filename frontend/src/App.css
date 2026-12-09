@@ -102,3 +102,9 @@ button.primary:hover:not(:disabled) { color: #fff; filter: brightness(1.1); }
 .residuals h3 { font-size: 13px; margin: 8px 0 0; }
 .residuals h3 small { font-weight: 400; color: #8a93a3; }
 .residual-plot { height: 220px; }
+
+/* v0.3: group statistics */
+.toolbar label.check { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; text-transform: none; }
+.results table + table { margin-top: 10px; }
+.results .comparisons tr.sig td { background: #fff8e1; }
+.error.inline { position: static; margin: 0 0 8px; cursor: default; }

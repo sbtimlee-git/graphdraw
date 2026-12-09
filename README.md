@@ -59,6 +59,10 @@ npm run dev                    # http://localhost:5173 (/api 는 8000으로 프�
 
 ## 로드맵
 - ~~v0.2: 축 범위/로그축/스타일 패널, 잔차 플롯~~ ✅ (Graph style 패널, Residual plot, [X] vs response 4PL)
-- v0.3: Column/Grouped 테이블, t-test·ANOVA, 유의성 표시
+- ~~v0.3: Column/Grouped 테이블, t-test·ANOVA, 유의성 표시~~ ✅
+  - Column: unpaired/Welch/paired t, Mann-Whitney, one-way ANOVA (Tukey·Dunnett·Šídák), Kruskal-Wallis
+  - Grouped: two-way ANOVA (Type III, 불균형 OK) + 행별 Šídák/Tukey
+  - Raw values 또는 Mean/SD(SEM)/N 입력, bar / scatter-dot, 유의성 브래킷(* ~ ****, ns)
+  - 통계값은 scipy·statsmodels와 교차검증 (`backend/tests`)
 - v0.4: 모델 비교 (F-test/AICc), 사용자 정의 수식
 - Desktop: Tauri + PyInstaller sidecar (`VITE_API_BASE` 를 로컬 sidecar 주소로)

@@ -97,6 +97,7 @@ export interface Style {
   marker_size?: number
   line_width?: number
   legend?: boolean | null
+  x_rotation?: number
   series?: { color?: string; marker?: string }[]
 }
 
@@ -145,6 +146,74 @@ export const httpEngine = {
     if (!res.ok) await json(res)
     return res.blob()
   },
+
+  analyzeGroups: (req: GroupsRequest, signal?: AbortSignal) =>
+    fetch(`${BASE}/api/analyze_groups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req),
+      signal,
+    }).then((r) => json<GroupResult>(r)),
+
+  exportGroups: async (req: GroupsRequest, style: Style, format: ExportFormat): Promise<Blob> => {
+    const res = await fetch(`${BASE}/api/export_groups`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...req, style, format }),
+    })
+    if (!res.ok) await json(res)
+    return res.blob()
+  },
+}
+
+// ------------------------------------------------------------ Column / Grouped tables
+export interface CellData {
+  values?: number[]
+  mean?: Num
+  sd?: Num
+  sem?: Num
+  n?: Num
+}
+
+export interface GroupsRequest {
+  table_type: 'column' | 'grouped'
+  groups?: (CellData & { name: string })[]
+  rows?: string[]
+  datasets?: { name: string; cells: CellData[] }[]
+  test: string
+  posthoc: string
+  error: 'sem' | 'sd' | 'ci95' | 'none'
+  plot: 'bar' | 'dot'
+  show_ns: boolean
+}
+
+export interface Comparison {
+  i: number
+  j: number
+  a: string
+  b: string
+  row: number | null
+  row_label?: string
+  diff: Num
+  ci_low: Num
+  ci_high: Num
+  p: Num
+  p_text: string
+  stars: string
+  significant: boolean
+}
+
+export interface GroupResult {
+  table_type: 'column' | 'grouped'
+  plot: 'bar' | 'dot'
+  error: string
+  bar_width: number
+  series: { name: string; x: number[]; mean: Num[]; err: Num[]; n: Num[]; points: { x: number[]; y: number[] } }[]
+  ticks: { x: number[]; labels: string[] }
+  descriptives: { name: string; n: Num; mean: Num; sd: Num; sem: Num; median: Num; min: Num; max: Num }[]
+  test: { name: string; rows: [string, string][]; comparisons: Comparison[]; posthoc?: string; error?: string } | null
+  brackets: { x1: number; x2: number; y: number; tick: number; label: string }[]
+  y_extent: number | null
 }
 
 // VITE_ENGINE=pyodide -> Python core runs in the browser (GitHub Pages build).

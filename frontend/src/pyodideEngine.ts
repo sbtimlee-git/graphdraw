@@ -1,7 +1,7 @@
 // Serverless engine: runs the *same* Python core (backend/graphdraw_core) inside
 // the browser with Pyodide, so the app can be hosted as static files
 // (GitHub Pages). The .py sources are bundled at build time.
-import type { AnalysisResult, AnalyzeRequest, ExportFormat, Grid, ModelInfo, Style } from './api'
+import type { AnalysisResult, AnalyzeRequest, ExportFormat, Grid, GroupResult, GroupsRequest, ModelInfo, Style } from './api'
 
 const PYODIDE_VERSION = '314.0.8'
 const INDEX_URL = `https://cdn.jsdelivr.net/pyodide/v${PYODIDE_VERSION}/full/`
@@ -107,10 +107,17 @@ export const pyodideEngine = {
     call((b) => JSON.parse(b.analyze_json(JSON.stringify(req)) as string) as AnalysisResult),
 
   export: (req: AnalyzeRequest, style: Style, format: ExportFormat) =>
-    call((b) => {
-      const b64 = b.export_b64(JSON.stringify({ ...req, style, format })) as string
-      const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
-      const mime = { png: 'image/png', svg: 'image/svg+xml', pdf: 'application/pdf' }[format]
-      return new Blob([bin], { type: mime })
-    }),
+    call((b) => toBlob(b.export_b64(JSON.stringify({ ...req, style, format })) as string, format)),
+
+  analyzeGroups: (req: GroupsRequest, _signal?: AbortSignal) =>
+    call((b) => JSON.parse(b.analyze_groups_json(JSON.stringify(req)) as string) as GroupResult),
+
+  exportGroups: (req: GroupsRequest, style: Style, format: ExportFormat) =>
+    call((b) => toBlob(b.export_groups_b64(JSON.stringify({ ...req, style, format })) as string, format)),
+}
+
+function toBlob(b64: string, format: ExportFormat): Blob {
+  const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
+  const mime = { png: 'image/png', svg: 'image/svg+xml', pdf: 'application/pdf' }[format]
+  return new Blob([bin], { type: mime })
 }

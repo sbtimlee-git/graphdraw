@@ -137,3 +137,97 @@ def test_4pl_raw_matches_log_form():
     log = core.fit_model("4pl", np.log10(d), y)
     assert raw.derived["LogEC50"] == pytest.approx({p.name: p.value for p in log.params}["LogEC50"], abs=1e-3)
     assert raw.r_squared == pytest.approx(log.r_squared, abs=1e-6)
+
+
+# ------------------------------------------------------------ v0.3 statistics
+from graphdraw_core.groups import analyze_groups  # noqa: E402
+from scipy import stats as sps  # noqa: E402
+
+GROUPS = [[1, 2, 3, 2.5, 2.2], [3, 4, 5, 4.4], [6, 7, 6.5, 8, 7.1, 6.8]]
+
+
+def _col(test, posthoc="tukey", summary=False):
+    gs = []
+    for i, v in enumerate(GROUPS):
+        v = np.array(v, float)
+        gs.append({"name": f"G{i}", "mean": v.mean(), "sd": v.std(ddof=1), "n": len(v)} if summary
+                  else {"name": f"G{i}", "values": v.tolist()})
+    return analyze_groups({"table_type": "column", "groups": gs, "test": test, "posthoc": posthoc})
+
+
+def test_oneway_and_tukey_match_scipy():
+    r = _col("anova1", "tukey")
+    F = float(r["test"]["rows"][1][1])
+    assert F == pytest.approx(sps.f_oneway(*GROUPS).statistic, rel=1e-3)
+    ref = sps.tukey_hsd(*GROUPS)
+    for c in r["test"]["comparisons"]:
+        assert c["p"] == pytest.approx(ref.pvalue[c["i"], c["j"]], abs=2e-3)
+    # same answer from Mean/SD/N
+    rs = _col("anova1", "tukey", summary=True)
+    assert [c["p"] for c in rs["test"]["comparisons"]] == pytest.approx([c["p"] for c in r["test"]["comparisons"]])
+
+
+def test_two_group_tests_match_scipy():
+    a, b = GROUPS[0], GROUPS[1]
+    body = {"table_type": "column", "groups": [{"name": "A", "values": a}, {"name": "B", "values": b}]}
+    for test, ref in (("t_unpaired", sps.ttest_ind(a, b).pvalue), ("t_welch", sps.ttest_ind(a, b, equal_var=False).pvalue),
+                      ("mann_whitney", sps.mannwhitneyu(a, b).pvalue)):
+        r = analyze_groups({**body, "test": test})
+        assert r["test"]["comparisons"][0]["p"] == pytest.approx(ref, rel=1e-6)
+    paired = analyze_groups({"table_type": "column", "test": "t_paired", "groups": [
+        {"name": "Before", "values": [1, 2, 3, None]}, {"name": "After", "values": [2, 2.5, 4.5, 9]}]})
+    assert paired["test"]["comparisons"][0]["p"] == pytest.approx(sps.ttest_rel([1, 2, 3], [2, 2.5, 4.5]).pvalue)
+
+
+def test_raw_only_tests_explain_summary_limitation():
+    r = _col("anova1", "dunnett", summary=True)
+    assert "individual values" in r["test"]["error"]
+
+
+def test_two_way_matches_statsmodels_unbalanced():
+    import pandas as pd
+    import statsmodels.api as sm
+    import statsmodels.formula.api as smf
+
+    data = {("D1", "WT"): [1, 2, 1.5], ("D1", "KO"): [1.2, 2.1], ("D2", "WT"): [2, 3, 2.5, 2.8],
+            ("D2", "KO"): [4, 5, 4.5], ("D3", "WT"): [3, 4, 3.2], ("D3", "KO"): [7, 8, 7.4, 7.9]}
+    df = pd.DataFrame([(r, c, v) for (r, c), vs in data.items() for v in vs], columns=["row", "col", "y"])
+    m = smf.ols("y ~ C(row, Sum) * C(col, Sum)", data=df).fit()
+    ref = sm.stats.anova_lm(m, typ=3)
+    body = {"table_type": "grouped", "rows": ["D1", "D2", "D3"], "test": "anova2", "posthoc": "none",
+            "datasets": [{"name": c, "cells": [{"values": data[(r, c)]} for r in ("D1", "D2", "D3")]}
+                         for c in ("WT", "KO")]}
+    rows = dict(analyze_groups(body)["test"]["rows"])
+    for name, key in (("Interaction", "C(row, Sum):C(col, Sum)"), ("Row factor", "C(row, Sum)"),
+                      ("Column factor", "C(col, Sum)")):
+        F = float(rows[name].split("= ")[1].split(",")[0])
+        assert F == pytest.approx(ref.loc[key, "F"], rel=1e-4)
+
+
+def test_brackets_do_not_overlap():
+    r = analyze_groups({"table_type": "column", "test": "anova1", "posthoc": "tukey", "show_ns": True,
+                        "groups": [{"name": f"G{i}", "values": v} for i, v in enumerate(GROUPS)]})
+    br = r["brackets"]
+    assert len(br) == 3
+    for a in br:
+        for b in br:
+            if a is not b and a["x1"] <= b["x2"] and b["x1"] <= a["x2"]:
+                assert abs(a["y"] - b["y"]) > 1e-9
+    assert r["y_extent"] > max(b["y"] for b in br)
+
+
+def test_groups_api_and_export():
+    c = TestClient(app)
+    col = {"table_type": "column", "test": "anova1", "posthoc": "tukey", "plot": "dot",
+           "groups": [{"name": f"G{i}", "values": v} for i, v in enumerate(GROUPS)]}
+    assert len(c.post("/api/analyze_groups", json=col).json()["brackets"]) == 3
+    grp = {"table_type": "grouped", "rows": ["D1", "D2"], "test": "anova2", "posthoc": "sidak",
+           "datasets": [{"name": "WT", "cells": [{"mean": 1, "sd": 0.5, "n": 3}, {"mean": 2, "sd": 0.5, "n": 3}]},
+                        {"name": "KO", "cells": [{"mean": 1.1, "sd": 0.5, "n": 3}, {"mean": 5, "sd": 0.6, "n": 3}]}]}
+    res = c.post("/api/analyze_groups", json=grp).json()
+    assert res["test"]["comparisons"][1]["significant"]
+    for body in (col, grp):
+        for fmt in ("png", "svg"):
+            r = c.post("/api/export_groups", json={**body, "format": fmt, "style": {"x_rotation": 30}})
+            assert r.status_code == 200 and len(r.content) > 1000
+    assert c.post("/api/analyze_groups", json={**col, "test": "bogus"}).status_code == 400

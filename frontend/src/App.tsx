@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, ENGINE, type AnalysisResult, type Band, type ErrorKind, type ExportFormat, type ModelInfo, type XTransform } from './api'
+import { api, ENGINE, type AnalysisResult, type GroupResult, type Style, type Band, type ErrorKind, type ExportFormat, type ModelInfo, type XTransform } from './api'
 import { subscribeStatus } from './pyodideEngine'
 import { DataGrid } from './components/DataGrid'
 import { StylePanel } from './components/StylePanel'
 import { TableSetup } from './components/TableSetup'
 import { GraphView } from './components/GraphView'
 import { ResultsTable } from './components/ResultsTable'
+import { BarGraph } from './components/BarGraph'
+import { GroupResults } from './components/GroupResults'
 import {
-  alignStyle, blankProject, buildRequest, defaultGroupName, FORMAT_LABELS, parseCell, projectFromGrid, reshape,
-  sampleProject, sampleSummaryProject, withDefaults, type Project,
+  alignStyle, blankProject, buildGroupsRequest, buildRequest, COLUMN_TESTS, defaultGroupName, FORMAT_LABELS,
+  GROUPED_TESTS, parseCell, projectFromGrid, reshape, sampleColumnProject, sampleGroupedProject, sampleProject,
+  sampleSummaryProject, TABLE_LABELS, withDefaults, type GroupError, type Project,
 } from './project'
 import './App.css'
 
@@ -25,17 +28,27 @@ export default function App() {
   const [project, setProject] = useState<Project>(sampleProject)
   const [models, setModels] = useState<ModelInfo[]>([])
   const [result, setResult] = useState<AnalysisResult | null>(null)
+  const [gresult, setGresult] = useState<GroupResult | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
   const projRef = useRef<HTMLInputElement>(null)
 
+  const isXY = project.tableType === 'xy'
   const request = useMemo(() => buildRequest(project), [project])
-  const requestKey = JSON.stringify(request)
+  const requestKey = isXY ? JSON.stringify(request) : ''
+  const groupsRequest = useMemo(() => buildGroupsRequest(project), [project])
+  const groupsKey = isXY ? '' : JSON.stringify(groupsRequest)
   const model = models.find((m) => m.id === project.model)
   const graphStyle = useMemo(
-    () => alignStyle(project, result?.series.map((s) => s.name) ?? request.series.map((s) => s.name)),
-    [project, result, request],
+    () =>
+      alignStyle(
+        project,
+        isXY
+          ? result?.series.map((s) => s.name) ?? request.series.map((s) => s.name)
+          : gresult?.series.map((s) => s.name) ?? [],
+      ),
+    [project, result, gresult, request, isXY],
   )
   const set = <K extends keyof Project>(k: K, v: Project[K]) => setProject((p) => ({ ...p, [k]: v }))
 
@@ -49,7 +62,7 @@ export default function App() {
 
   // Live recalculation (debounced): edit data -> fit -> graph, like Prism.
   useEffect(() => {
-    if (request.series.length === 0) {
+    if (!isXY || request.series.length === 0) {
       setResult(null)
       return
     }
@@ -72,6 +85,32 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestKey])
 
+  // Column / Grouped: descriptives + test + brackets, same live loop.
+  useEffect(() => {
+    const empty = groupsRequest.table_type === 'column' ? !groupsRequest.groups?.length : !groupsRequest.datasets?.length
+    if (isXY || empty) {
+      setGresult(null)
+      return
+    }
+    const ctrl = new AbortController()
+    const t = setTimeout(() => {
+      setBusy(true)
+      api
+        .analyzeGroups(groupsRequest, ctrl.signal)
+        .then((r) => {
+          setGresult(r)
+          setError(null)
+        })
+        .catch((e: Error) => e.name !== 'AbortError' && setError(e.message))
+        .finally(() => setBusy(false))
+    }, 300)
+    return () => {
+      clearTimeout(t)
+      ctrl.abort()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupsKey])
+
   const openData = async (f: File) => {
     try {
       const grid = await api.upload(f)
@@ -93,19 +132,22 @@ export default function App() {
 
   const exportGraph = async (format: ExportFormat) => {
     try {
-      const blob = await api.export(
-        request,
-        {
-          title: project.title, x_label: project.xLabel, y_label: project.yLabel, band: project.band, dpi: 300,
-          x_scale: graphStyle.xScale, y_scale: graphStyle.yScale,
-          x_min: parseCell(graphStyle.xMin), x_max: parseCell(graphStyle.xMax),
-          y_min: parseCell(graphStyle.yMin), y_max: parseCell(graphStyle.yMax),
-          points: graphStyle.points, marker_size: graphStyle.markerSize, line_width: graphStyle.lineWidth,
-          legend: graphStyle.legend === 'auto' ? null : graphStyle.legend === 'show',
-          series: graphStyle.series,
-        },
-        format,
-      )
+      const style: Style = {
+        title: project.title, x_label: project.xLabel, y_label: project.yLabel, band: project.band, dpi: 300,
+        x_scale: graphStyle.xScale, y_scale: graphStyle.yScale,
+        x_min: parseCell(graphStyle.xMin), x_max: parseCell(graphStyle.xMax),
+        y_min: parseCell(graphStyle.yMin), y_max: parseCell(graphStyle.yMax),
+        points: graphStyle.points, marker_size: graphStyle.markerSize, line_width: graphStyle.lineWidth,
+        legend: graphStyle.legend === 'auto' ? null : graphStyle.legend === 'show',
+        series: graphStyle.series,
+      }
+      const blob = isXY
+        ? await api.export(request, style, format)
+        : await api.exportGroups(
+          groupsRequest,
+          { ...style, x_min: null, x_max: null, points: project.showPoints ? 'individual' : 'mean', x_rotation: project.xRotation },
+          format,
+        )
       download(blob, `${project.title || 'graph'}.${format}`)
     } catch (e) {
       setError((e as Error).message)
@@ -113,6 +155,26 @@ export default function App() {
   }
 
   const exportResults = () => {
+    if (!isXY) {
+      if (!gresult) return
+      const q = (v: unknown) => (typeof v === 'string' && /[",]/.test(v) ? `"${v.replace(/"/g, '""')}"` : String(v ?? ''))
+      const lines: string[] = []
+      const t = gresult.test
+      if (t && !t.error) {
+        lines.push(q(t.name))
+        t.rows.forEach(([k, v]) => lines.push([q(k), q(v)].join(',')))
+        if (t.comparisons.length) {
+          lines.push('', ['Comparison', 'Row', 'Mean diff', 'CI low', 'CI high', 'Adjusted P', 'Summary'].join(','))
+          t.comparisons.forEach((c) =>
+            lines.push([q(`${c.a} vs ${c.b}`), q(c.row_label ?? ''), c.diff, c.ci_low, c.ci_high, c.p, c.stars].map(q).join(',')))
+        }
+        lines.push('')
+      }
+      lines.push(['Group', 'N', 'Mean', 'SD', 'SEM', 'Median', 'Min', 'Max'].join(','))
+      gresult.descriptives.forEach((d) => lines.push([d.name, d.n, d.mean, d.sd, d.sem, d.median, d.min, d.max].map(q).join(',')))
+      download(new Blob([lines.join('\n')], { type: 'text/csv' }), 'results.csv')
+      return
+    }
     if (!result) return
     const lines = [['Series', 'Parameter', 'Value', 'SE', 'CI low', 'CI high'].join(',')]
     result.series.forEach((s) => {
@@ -130,16 +192,25 @@ export default function App() {
 
         <section>
           <label>File</label>
-          <button onClick={() => setProject(blankProject({ format: 'replicates', groups: 2, replicates: 3, rows: 8 }))}>
+          <button onClick={() => {
+            const t = project.tableType
+            setProject(blankProject(t === 'column'
+              ? { tableType: t, format: 'replicates', groups: 3, replicates: 1, rows: 6 }
+              : { tableType: t, format: 'replicates', groups: 2, replicates: 3, rows: t === 'grouped' ? 3 : 8 }))
+          }}>
             New table
           </button>
           <select value="" title="Load example data" onChange={(e) => {
             if (e.target.value === 'rep') setProject(sampleProject())
             if (e.target.value === 'sum') setProject(sampleSummaryProject())
+            if (e.target.value === 'col') setProject(sampleColumnProject())
+            if (e.target.value === 'grp') setProject(sampleGroupedProject())
           }}>
             <option value="" disabled>Sample…</option>
-            <option value="rep">Replicates (triplicates)</option>
-            <option value="sum">Mean, SD, N</option>
+            <option value="rep">XY: replicates (dose–response)</option>
+            <option value="sum">XY: Mean, SD, N</option>
+            <option value="col">Column: one-way ANOVA</option>
+            <option value="grp">Grouped: two-way ANOVA</option>
           </select>
           <button onClick={() => fileRef.current?.click()}>Import CSV/XLSX</button>
           <button onClick={() => projRef.current?.click()}>Open project</button>
@@ -158,6 +229,7 @@ export default function App() {
 
         <section>
           <label>Analysis</label>
+          {isXY ? (<>
           <select value={project.model} onChange={(e) => set('model', e.target.value)} title={model?.equation}>
             <option value="none">No fit (data only)</option>
             {models.map((m) => (
@@ -178,6 +250,39 @@ export default function App() {
             <option value="confidence">95% confidence band</option>
             <option value="prediction">95% prediction band</option>
           </select>
+          </>) : (<>
+            <select value={project.test} onChange={(e) => set('test', e.target.value)} title="Statistical test">
+              {(project.tableType === 'column' ? COLUMN_TESTS : GROUPED_TESTS).map(([id, label]) => (
+                <option key={id} value={id}>{label}</option>
+              ))}
+            </select>
+            {(project.test === 'anova1' || project.test === 'anova2') && (
+              <select value={project.posthoc} onChange={(e) => set('posthoc', e.target.value)} title="Multiple comparisons">
+                <option value="tukey">Tukey (all pairs)</option>
+                {project.test === 'anova1' && <option value="dunnett">Dunnett (vs. first)</option>}
+                <option value="sidak">Šídák</option>
+                <option value="none">No post test</option>
+              </select>
+            )}
+            <select value={project.groupError} onChange={(e) => set('groupError', e.target.value as GroupError)}>
+              <option value="sem">Mean ± SEM</option>
+              <option value="sd">Mean ± SD</option>
+              <option value="ci95">Mean ± 95% CI</option>
+              <option value="none">Mean only</option>
+            </select>
+            <select value={project.plotKind} onChange={(e) => set('plotKind', e.target.value as 'bar' | 'dot')}>
+              <option value="bar">Bar graph</option>
+              <option value="dot">Scatter dot plot</option>
+            </select>
+            <label className="check">
+              <input type="checkbox" checked={project.showPoints} onChange={(e) => set('showPoints', e.target.checked)} />
+              points
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={project.showNs} onChange={(e) => set('showNs', e.target.checked)} />
+              show ns
+            </label>
+          </>)}
         </section>
 
         <section>
@@ -185,17 +290,17 @@ export default function App() {
           <button onClick={() => exportGraph('png')}>PNG</button>
           <button onClick={() => exportGraph('svg')}>SVG</button>
           <button onClick={() => exportGraph('pdf')}>PDF</button>
-          <button onClick={exportResults} disabled={!result || project.model === 'none'}>Results CSV</button>
+          <button onClick={exportResults} disabled={isXY ? !result || project.model === 'none' : !gresult}>Results CSV</button>
         </section>
       </header>
 
       {engineStatus && <div className="loading"><span className="spinner" />{engineStatus}</div>}
       {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
-      {model?.note && project.model !== 'none' && <div className="note">ℹ {model.note}</div>}
+      {isXY && model?.note && project.model !== 'none' && <div className="note">ℹ {model.note}</div>}
 
       <main className="panes">
         <div className="pane left">
-          <h2>Data table <small>XY · {FORMAT_LABELS[project.format]}</small></h2>
+          <h2>Data table <small>{TABLE_LABELS[project.tableType]} · {project.tableType === 'column' && project.format === 'replicates' ? 'Raw values' : FORMAT_LABELS[project.format]}</small></h2>
           <TableSetup project={project} onApply={(shape) => setProject((p) => reshape(p, shape))} />
           <DataGrid project={project} onChange={setProject} />
         </div>
@@ -210,11 +315,28 @@ export default function App() {
             style={project.style}
             seriesNames={project.groups.map((g, i) => g.trim() || defaultGroupName(i))}
             onChange={(st) => set('style', st)}
-          />
-          <GraphView result={result} band={project.band} title={project.title} xLabel={project.xLabel}
-            yLabel={project.yLabel} style={graphStyle} />
+            xy={isXY}
+          >
+            {!isXY && (
+              <label>
+                X labels
+                <select value={project.xRotation} onChange={(e) => set('xRotation', +e.target.value)}>
+                  <option value={0}>Horizontal</option>
+                  <option value={45}>45°</option>
+                  <option value={90}>Vertical</option>
+                </select>
+              </label>
+            )}
+          </StylePanel>
+          {isXY ? (
+            <GraphView result={result} band={project.band} title={project.title} xLabel={project.xLabel}
+              yLabel={project.yLabel} style={graphStyle} />
+          ) : (
+            <BarGraph result={gresult} title={project.title} xLabel={project.xLabel} yLabel={project.yLabel}
+              style={graphStyle} showPoints={project.showPoints} xRotation={project.xRotation} />
+          )}
           <h2>Results</h2>
-          <ResultsTable result={result} />
+          {isXY ? <ResultsTable result={result} /> : <GroupResults result={gresult} />}
         </div>
       </main>
     </div>

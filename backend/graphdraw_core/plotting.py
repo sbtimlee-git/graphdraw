@@ -101,3 +101,73 @@ def render_xy(result: dict, style: dict | None = None, fmt: str = "png") -> byte
         fig.savefig(buf, format=fmt, dpi=style.get("dpi", 300), bbox_inches="tight")
         plt.close(fig)
     return buf.getvalue()
+
+
+def render_groups(result: dict, style: dict | None = None, fmt: str = "png") -> bytes:
+    """Bar / dot plot for Column & Grouped tables with significance brackets."""
+    style = style or {}
+    grouped = result.get("table_type") == "grouped"
+    with plt.rc_context(PRISM_RC):
+        fig, ax = plt.subplots(figsize=(style.get("width", 4.5), style.get("height", 3.6)))
+        ms = float(style.get("marker_size") or 7)
+        lw = float(style.get("line_width") or 2)
+        per_series = style.get("series") or []
+        bw = float(result.get("bar_width", 0.7))
+        show_points = style.get("points") != "mean"
+        for i, s in enumerate(result["series"]):
+            custom = per_series[i] if i < len(per_series) and per_series[i] else {}
+            color = custom.get("color") or PALETTE[i % len(PALETTE)]
+            marker = MARKER_MAP.get(custom.get("marker") or "", MARKERS[i % len(MARKERS)] if grouped else "o")
+            x = np.array(s["x"], dtype=float)
+            mean = np.array([np.nan if v is None else v for v in s["mean"]], dtype=float)
+            err = np.array([np.nan if e is None else e for e in s["err"]], dtype=float)
+            ok = np.isfinite(mean)
+            yerr = np.nan_to_num(err[ok]) if np.isfinite(err).any() else None
+            if result.get("plot") == "dot":
+                # Prism "scatter dot plot": mean line + error bars over the points
+                ax.hlines(mean[ok], x[ok] - bw * 0.35, x[ok] + bw * 0.35, color=color, lw=lw, zorder=3)
+                ax.errorbar(x[ok], mean[ok], yerr=yerr, fmt="none", ecolor=color, elinewidth=lw * 0.75,
+                            capsize=5, capthick=lw * 0.75, zorder=3)
+                label = s["name"]
+            else:
+                ax.bar(x[ok], mean[ok], width=bw, color="white" if show_points else color,
+                       edgecolor=color, linewidth=lw, label=s["name"], zorder=1)
+                ax.errorbar(x[ok], mean[ok], yerr=yerr, fmt="none", ecolor=color, elinewidth=lw * 0.75,
+                            capsize=5, capthick=lw * 0.75, zorder=2)
+                label = None
+            if show_points and s["points"]["x"]:
+                ax.plot(s["points"]["x"], s["points"]["y"], marker, ls="none", color=color, ms=ms * 0.75,
+                        mfc=color, mec=color, zorder=4, label=label)
+
+        ymax_data = ax.get_ylim()[1]
+        for b in result.get("brackets", []):
+            ax.plot([b["x1"], b["x1"], b["x2"], b["x2"]], [b["y"] - b["tick"], b["y"], b["y"], b["y"] - b["tick"]],
+                    color="black", lw=1.2, zorder=5)
+            ax.text((b["x1"] + b["x2"]) / 2, b["y"] + b["tick"] * 0.2, b["label"], ha="center", va="bottom",
+                    fontsize=11 if b["label"] != "ns" else 9, zorder=5)
+
+        ax.set_xticks(result["ticks"]["x"])
+        ax.set_xticklabels(result["ticks"]["labels"], rotation=style.get("x_rotation", 0),
+                           ha="right" if style.get("x_rotation") else "center")
+        ax.set_xlim(-0.6, len(result["ticks"]["x"]) - 0.4)
+        if style.get("y_scale") == "log":
+            ax.set_yscale("log")
+        else:
+            bottom = 0 if all(min([v for v in s["mean"] if v is not None] or [0]) >= 0 for s in result["series"]) else None
+            top = max(ymax_data, result.get("y_extent") or 0)
+            ax.set_ylim(bottom if style.get("y_min") is None else style["y_min"],
+                        top if style.get("y_max") is None else style["y_max"])
+        ax.set_xlabel(style.get("x_label") or "")
+        ax.set_ylabel(style.get("y_label") or "")
+        if style.get("title"):
+            ax.set_title(style["title"])
+        show_legend = style.get("legend")
+        if show_legend is None:
+            show_legend = grouped
+        if show_legend:
+            ax.legend(loc="best", fontsize=10)
+        fig.tight_layout()
+        buf = io.BytesIO()
+        fig.savefig(buf, format=fmt, dpi=style.get("dpi", 300), bbox_inches="tight")
+        plt.close(fig)
+    return buf.getvalue()

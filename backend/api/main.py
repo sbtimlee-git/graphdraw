@@ -61,6 +61,7 @@ class StyleIn(BaseModel):
     marker_size: float = Field(7, ge=1, le=30)
     line_width: float = Field(2, ge=0.25, le=10)
     legend: bool | None = None
+    x_rotation: float = 0
     series: list[SeriesStyleIn] = []
     width: float = 4.5
     height: float = 3.6
@@ -114,5 +115,59 @@ def analyze(req: AnalyzeIn):
 def export(req: ExportIn):
     result = _run(req)
     data = core.render_xy(result, req.style.model_dump(), req.format)
+    return Response(data, media_type=MIME[req.format],
+                    headers={"Content-Disposition": f'attachment; filename="graph.{req.format}"'})
+
+
+# ---------------------------------------------------------------- Column / Grouped tables
+class CellIn(BaseModel):
+    values: list[float | None] | None = None
+    mean: float | None = None
+    sd: float | None = None
+    sem: float | None = None
+    n: float | None = None
+
+
+class GroupIn(CellIn):
+    name: str
+
+
+class DatasetIn(BaseModel):
+    name: str
+    cells: list[CellIn]
+
+
+class GroupsIn(BaseModel):
+    table_type: Literal["column", "grouped"]
+    groups: list[GroupIn] = []  # column table
+    rows: list[str] = []  # grouped table: row labels
+    datasets: list[DatasetIn] = []  # grouped table: one per data set
+    test: str = "none"
+    posthoc: str = "tukey"
+    error: Literal["sd", "sem", "ci95", "none"] = "sem"
+    plot: Literal["bar", "dot"] = "bar"
+    show_ns: bool = False
+
+
+class ExportGroupsIn(GroupsIn):
+    style: StyleIn = StyleIn()
+    format: Literal["png", "svg", "pdf"] = "png"
+
+
+def _groups(req: GroupsIn) -> dict:
+    try:
+        return core.analyze_groups(req.model_dump(exclude={"style", "format"}))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/analyze_groups")
+def analyze_groups(req: GroupsIn):
+    return _groups(req)
+
+
+@app.post("/api/export_groups")
+def export_groups(req: ExportGroupsIn):
+    data = core.render_groups(_groups(req), req.style.model_dump(), req.format)
     return Response(data, media_type=MIME[req.format],
                     headers={"Content-Disposition": f'attachment; filename="graph.{req.format}"'})

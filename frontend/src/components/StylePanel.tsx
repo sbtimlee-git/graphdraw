@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { MARKERS, seriesColor, seriesMarker, type GraphStyle, type MarkerId, type SeriesStyle } from '../project'
 
 const MARKER_GLYPH: Record<MarkerId, string> = {
@@ -8,10 +9,13 @@ interface Props {
   style: GraphStyle
   seriesNames: string[]
   onChange: (s: GraphStyle) => void
+  /** XY graphs have an X axis, point mode and residuals; Column/Grouped don't. */
+  xy?: boolean
+  children?: ReactNode
 }
 
 /** Axis, point and per-data-set appearance. Shared by preview and export. */
-export function StylePanel({ style: st, seriesNames, onChange }: Props) {
+export function StylePanel({ style: st, seriesNames, onChange, xy = true, children }: Props) {
   const set = <K extends keyof GraphStyle>(k: K, v: GraphStyle[K]) => onChange({ ...st, [k]: v })
   const setSeries = (i: number, patch: SeriesStyle) => {
     const series = [...st.series]
@@ -41,16 +45,16 @@ export function StylePanel({ style: st, seriesNames, onChange }: Props) {
   return (
     <details className="style-panel">
       <summary>Graph style</summary>
-      {axisRow('x')}
+      {xy && axisRow('x')}
       {axisRow('y')}
       <div className="style-row">
-        <label>
+        {xy && <label>
           Points
           <select value={st.points} onChange={(e) => set('points', e.target.value as GraphStyle['points'])}>
             <option value="mean">Mean ± error</option>
             <option value="individual">Individual values</option>
           </select>
-        </label>
+        </label>}
         <label>
           Size
           <input type="range" min={3} max={16} value={st.markerSize} onChange={(e) => set('markerSize', +e.target.value)} />
@@ -67,10 +71,11 @@ export function StylePanel({ style: st, seriesNames, onChange }: Props) {
             <option value="hide">Hide</option>
           </select>
         </label>
-        <label className="check">
+        {xy && <label className="check">
           <input type="checkbox" checked={st.showResiduals} onChange={(e) => set('showResiduals', e.target.checked)} />
           Residual plot
-        </label>
+        </label>}
+        {children}
       </div>
       <div className="series-styles">
         {seriesNames.map((name, i) => (

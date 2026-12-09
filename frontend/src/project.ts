@@ -1,6 +1,6 @@
 // Project state: the single JSON document that is saved/loaded (web: download,
 // desktop: local file). Keep it plain data so the format stays portable.
-import type { AnalyzeRequest, Band, ErrorKind, Num, XTransform } from './api'
+import type { AnalyzeRequest, Band, CellData, ErrorKind, GroupsRequest, Num, XTransform } from './api'
 
 /** Prism-style XY table formats. */
 export type TableFormat = 'replicates' | 'mean_sd_n' | 'mean_sem_n'
@@ -57,11 +57,49 @@ export const seriesMarker = (st: GraphStyle, i: number): MarkerId => st.series[i
 
 /** Fill in fields added after a project file was saved. */
 export function withDefaults(p: Project): Project {
-  return { ...p, style: { ...defaultStyle(), ...(p.style ?? {}) } }
+  return { ...GROUP_SETTINGS, ...p, style: { ...defaultStyle(), ...(p.style ?? {}) } }
+}
+
+/** Prism table types: XY (curve fitting), Column (groups), Grouped (rows × data sets). */
+export type TableType = 'xy' | 'column' | 'grouped'
+export const TABLE_LABELS: Record<TableType, string> = { xy: 'XY', column: 'Column', grouped: 'Grouped' }
+export type GroupError = 'sem' | 'sd' | 'ci95' | 'none'
+
+export const COLUMN_TESTS: [string, string][] = [
+  ['none', 'No test'],
+  ['t_unpaired', 'Unpaired t test'],
+  ['t_welch', "Welch's t test"],
+  ['t_paired', 'Paired t test'],
+  ['mann_whitney', 'Mann-Whitney test'],
+  ['anova1', 'One-way ANOVA'],
+  ['kruskal', 'Kruskal-Wallis test'],
+]
+export const GROUPED_TESTS: [string, string][] = [
+  ['none', 'No test'],
+  ['anova2', 'Two-way ANOVA'],
+]
+
+const GROUP_SETTINGS = {
+  tableType: 'xy' as TableType,
+  test: 'none',
+  posthoc: 'tukey',
+  groupError: 'sem' as GroupError,
+  plotKind: 'bar' as 'bar' | 'dot',
+  showPoints: true,
+  showNs: false,
+  xRotation: 0,
 }
 
 export interface Project {
   version: 2
+  tableType: TableType
+  test: string
+  posthoc: string
+  groupError: GroupError
+  plotKind: 'bar' | 'dot'
+  showPoints: boolean
+  showNs: boolean
+  xRotation: number
   format: TableFormat
   xTitle: string
   groups: string[] // data set names (one header block each)
@@ -79,10 +117,22 @@ export interface Project {
 }
 
 export interface TableShape {
+  tableType: TableType
   format: TableFormat
   groups: number
   replicates: number
   rows: number
+}
+
+/**
+ * Column tables reuse the XY grid layout: each group is one header block.
+ * Raw values -> 1 sub-column with replicates down the rows; Mean/SD/N -> a
+ * single row with 3 sub-columns. Column 0 (X) is unused for Column tables and
+ * holds row labels for Grouped tables.
+ */
+export function normalizeShape(s: TableShape): TableShape {
+  if (s.tableType !== 'column') return s
+  return s.format === 'replicates' ? { ...s, replicates: 1 } : { ...s, rows: 1 }
 }
 
 export const subcolCount = (p: Pick<Project, 'format' | 'replicates'>) =>
@@ -110,9 +160,13 @@ export function parseCell(s: string): Num {
  * Build a table of the requested shape. Existing names and values are kept
  * wherever they still fit (so this is used for both "new" and "resize").
  */
-export function reshape(prev: Project, shape: TableShape): Project {
+export function reshape(prev: Project, shape0: TableShape): Project {
+  const shape = normalizeShape(shape0)
+  const typeChanged = prev.tableType !== shape.tableType
   const next: Project = {
     ...prev,
+    tableType: shape.tableType,
+    ...(typeChanged ? { test: 'none', posthoc: shape.tableType === 'grouped' ? 'sidak' : 'tukey' } : {}),
     format: shape.format,
     replicates: Math.max(1, shape.replicates),
     groups: Array.from({ length: shape.groups }, (_, g) => prev.groups[g] ?? defaultGroupName(g)),
@@ -177,8 +231,57 @@ export function buildRequest(p: Project): AnalyzeRequest {
   }
 }
 
+/** Body for /api/analyze_groups (Column & Grouped tables). Empty groups/data sets are skipped. */
+export function buildGroupsRequest(p: Project): GroupsRequest {
+  const ex = new Set(p.excluded)
+  const cell = (r: number, c: number): Num => (ex.has(`${r}:${c}`) ? null : parseCell(p.rows[r]?.[c] ?? ''))
+  const k = subcolCount(p)
+  const name = (g: number) => p.groups[g].trim() || defaultGroupName(g)
+  const nums = (vs: Num[]) => vs.filter((v): v is number => v !== null)
+  const summary = (r: number, c: number): CellData => ({
+    mean: cell(r, c),
+    ...(p.format === 'mean_sd_n' ? { sd: cell(r, c + 1) } : { sem: cell(r, c + 1) }),
+    n: cell(r, c + 2),
+  })
+  const base = {
+    test: p.test,
+    posthoc: p.posthoc,
+    error: p.groupError,
+    plot: p.plotKind,
+    show_ns: p.showNs,
+  }
+  if (p.tableType === 'column') {
+    const groups: NonNullable<GroupsRequest['groups']> = []
+    p.groups.forEach((_, g) => {
+      const c = 1 + g * k
+      if (p.format === 'replicates') {
+        const values = nums(p.rows.map((_, r) => cell(r, c)))
+        if (values.length) groups.push({ name: name(g), values })
+      } else if (cell(0, c) !== null) {
+        groups.push({ name: name(g), ...summary(0, c) })
+      }
+    })
+    return { table_type: 'column', groups, ...base }
+  }
+  const datasets: NonNullable<GroupsRequest['datasets']> = []
+  p.groups.forEach((_, g) => {
+    const c = 1 + g * k
+    const cells = p.rows.map((_, r): CellData =>
+      p.format === 'replicates' ? { values: nums(Array.from({ length: k }, (_, s) => cell(r, c + s))) } : summary(r, c))
+    const filled = cells.some((x) => (x.values ? x.values.length > 0 : x.mean !== null && x.mean !== undefined))
+    if (filled) datasets.push({ name: name(g), cells })
+  })
+  return {
+    table_type: 'grouped',
+    rows: p.rows.map((r, i) => (r[0] ?? '').trim() || `Row ${i + 1}`),
+    datasets,
+    ...base,
+  }
+}
+
 const BASE_SETTINGS = {
   version: 2 as const,
+  ...GROUP_SETTINGS,
   excluded: [] as string[],
   model: 'linear',
   xTransform: 'none' as XTransform,
@@ -194,12 +297,72 @@ export function blankProject(shape: TableShape): Project {
   const empty: Project = {
     ...BASE_SETTINGS,
     format: shape.format,
-    xTitle: 'X',
+    xTitle: shape.tableType === 'grouped' ? 'Row' : 'X',
+    xLabel: shape.tableType === 'xy' ? 'X' : '',
     groups: [],
     replicates: shape.replicates,
     rows: [],
   }
   return reshape(empty, shape)
+}
+
+/** Seeded pseudo-normal noise so samples are reproducible. */
+function noise(seed0: number) {
+  let seed = seed0
+  const u = () => {
+    seed = (seed * 16807) % 2147483647
+    return seed / 2147483647
+  }
+  return () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u())
+}
+
+/** Column demo: control vs three treatments, n = 6, one-way ANOVA + Tukey. */
+export function sampleColumnProject(): Project {
+  const rnd = noise(11)
+  const groups = ['Control', 'Drug A', 'Drug B', 'Drug C']
+  const means = [100, 128, 104, 151]
+  const rows = Array.from({ length: 6 }, () => ['', ...means.map((m) => (m + rnd() * 12).toFixed(1))])
+  return {
+    ...BASE_SETTINGS,
+    tableType: 'column',
+    format: 'replicates',
+    xTitle: '',
+    groups,
+    replicates: 1,
+    rows,
+    test: 'anova1',
+    posthoc: 'tukey',
+    title: 'Treatment effect',
+    xLabel: '',
+    yLabel: 'Activity (% of control)',
+  }
+}
+
+/** Grouped demo: genotype × time, triplicates, two-way ANOVA + Šídák. */
+export function sampleGroupedProject(): Project {
+  const rnd = noise(5)
+  const labels = ['Day 1', 'Day 7', 'Day 14']
+  const wt = [10, 14, 17]
+  const ko = [11, 22, 34]
+  const rows = labels.map((l, i) => [
+    l,
+    ...[0, 1, 2].map(() => (wt[i] + rnd() * 2).toFixed(1)),
+    ...[0, 1, 2].map(() => (ko[i] + rnd() * 2.5).toFixed(1)),
+  ])
+  return {
+    ...BASE_SETTINGS,
+    tableType: 'grouped',
+    format: 'replicates',
+    xTitle: 'Time',
+    groups: ['WT', 'KO'],
+    replicates: 3,
+    rows,
+    test: 'anova2',
+    posthoc: 'sidak',
+    title: 'Tumor volume',
+    xLabel: '',
+    yLabel: 'Volume (mm³)',
+  }
 }
 
 /** Demo dataset: two agonists, log-spaced doses, triplicates (4PL-shaped). */

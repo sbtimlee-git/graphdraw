@@ -8,3 +8,4 @@ uvicorn[standard]
 python-multipart
 pytest
 httpx
+statsmodels  # dev: cross-checks two-way ANOVA in tests

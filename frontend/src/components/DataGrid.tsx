@@ -16,6 +16,9 @@ export function DataGrid({ project: p, onChange }: Props) {
   const k = subcolCount(p)
   const labels = subcolLabels(p)
   const width = 1 + p.groups.length * k
+  const column = p.tableType === 'column'
+  const grouped = p.tableType === 'grouped'
+  const showSub = !(column && p.format === 'replicates')
 
   const setCell = (r: number, c: number, v: string) => {
     const rows = p.rows.map((row) => [...row])
@@ -84,31 +87,34 @@ export function DataGrid({ project: p, onChange }: Props) {
       <table className="grid">
         <thead>
           <tr>
-            <th className="rownum" rowSpan={2} />
-            <th className="xcol" rowSpan={2}>
-              <input value={p.xTitle} onChange={(e) => onChange({ ...p, xTitle: e.target.value })} title="X column title" />
-              <span className="sub">X</span>
-            </th>
+            <th className="rownum" rowSpan={showSub ? 2 : 1} />
+            {!column && (
+              <th className="xcol" rowSpan={2}>
+                <input value={p.xTitle} onChange={(e) => onChange({ ...p, xTitle: e.target.value })}
+                  title={grouped ? 'Row factor name' : 'X column title'} />
+                <span className="sub">{grouped ? 'Row label' : 'X'}</span>
+              </th>
+            )}
             {p.groups.map((name, g) => (
               <th key={g} colSpan={k} className="setstart sethead">
                 <input value={name} placeholder={defaultGroupName(g)} onChange={(e) => setGroupName(g, e.target.value)}
-                  title="Data set name" />
+                  title={column ? 'Group name' : 'Data set name'} />
               </th>
             ))}
           </tr>
-          <tr className="subhead">
+          {showSub && <tr className="subhead">
             {p.groups.map((_, g) =>
               labels.map((l, s) => (
                 <th key={`${g}-${s}`} className={s === 0 ? 'setstart' : ''}>{l}</th>
               )),
             )}
-          </tr>
+          </tr>}
         </thead>
         <tbody>
           {p.rows.map((_, r) => (
             <tr key={r}>
               <td className="rownum">{r + 1}</td>
-              {cellInput(r, 0, true)}
+              {!column && cellInput(r, 0, true)}
               {p.groups.map((_, g) => labels.map((_, s) => cellInput(r, colIndex(p, g, s), false)))}
             </tr>
           ))}
