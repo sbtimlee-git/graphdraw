@@ -15,7 +15,8 @@ from .models import MODELS, list_models
 from .plotting import render_xy
 
 _STYLE_KEYS = {"title", "x_label", "y_label", "band", "x_min", "x_max",
-               "y_min", "y_max", "width", "height", "dpi"}
+               "y_min", "y_max", "width", "height", "dpi", "x_scale", "y_scale",
+               "points", "marker_size", "line_width", "legend", "series"}
 
 
 def _series(s: dict) -> SeriesInput:
@@ -41,6 +42,7 @@ def _request(body: dict) -> XYAnalysisRequest:
         x_transform=body.get("x_transform", "none"),
         error=body.get("error", "sem"),
         conf_level=float(body.get("conf_level", 0.95)),
+        x_scale="log" if body.get("x_scale") == "log" else "linear",
     )
 
 

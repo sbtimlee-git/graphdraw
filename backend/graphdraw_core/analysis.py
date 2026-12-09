@@ -33,6 +33,7 @@ class XYAnalysisRequest:
     model: str = "none"  # "none" = plot data only
     x_transform: str = "none"
     error: str = "sem"  # "sd" | "sem" | "none"
+    x_scale: str = "linear"  # "linear" | "log" (affects curve sampling only)
     conf_level: float = 0.95
     extra: dict = field(default_factory=dict)
 
@@ -85,7 +86,8 @@ def run_xy_analysis(req: XYAnalysisRequest) -> dict:
         }
         if req.model != "none":
             try:
-                entry["fit"] = fit_model(req.model, xs, ys, conf_level=req.conf_level).to_dict()
+                entry["fit"] = fit_model(req.model, xs, ys, conf_level=req.conf_level,
+                                         log_x_grid=req.x_scale == "log").to_dict()
             except FitError as exc:
                 entry["fit_error"] = str(exc)
         out_series.append(entry)

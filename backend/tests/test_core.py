@@ -110,3 +110,21 @@ def test_summary_mean_sem_n_api():
     assert s["err"] == pytest.approx([2, 3, 4])
     bad = c.post("/api/analyze", json={"x": [1], "series": [{"name": "S"}]})
     assert bad.status_code == 422
+
+
+def test_styled_export_and_residuals():
+    c = TestClient(app)
+    x = [1e-9, 1e-8, 1e-7, 1e-6, 1e-5]
+    body = {"x": x, "series": [{"name": "A", "Y": [[5], [20], [50], [80], [95]]}], "model": "4pl",
+            "x_transform": "log10"}
+    res = c.post("/api/analyze", json=body).json()["series"][0]["fit"]
+    assert len(res["resid_x"]) == 5 and len(res["resid_y"]) == 5
+    # raw X on a log axis: curve sampled geometrically
+    mm = {"x": [0.1, 1, 10, 100], "series": [{"name": "E", "Y": [[9], [50], [91], [99]]}],
+          "model": "michaelis_menten", "x_scale": "log"}
+    cx = c.post("/api/analyze", json=mm).json()["series"][0]["fit"]["curve_x"]
+    assert cx[1] / cx[0] == pytest.approx(cx[2] / cx[1])
+    style = {"x_scale": "log", "y_scale": "log", "points": "individual", "marker_size": 10, "line_width": 3,
+             "legend": True, "series": [{"color": "#00aa00", "marker": "diamond"}], "x_min": 0.05}
+    r = c.post("/api/export", json={**mm, "format": "svg", "style": style})
+    assert r.status_code == 200 and b"#00aa00" in r.content

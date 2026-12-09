@@ -42,6 +42,8 @@ class FitResult:
     conf_high: list[float]
     pred_low: list[float]
     pred_high: list[float]
+    resid_x: list[float] = field(default_factory=list)
+    resid_y: list[float] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
@@ -79,6 +81,7 @@ def fit_model(
     conf_level: float = 0.95,
     n_curve: int = 200,
     x_range: tuple[float, float] | None = None,
+    log_x_grid: bool = False,
 ) -> FitResult:
     model = get_model(model_id)
     x = np.asarray(x, dtype=float)
@@ -129,7 +132,8 @@ def fit_model(
     derived = {key: float(val) for key, val in (model.derived(pdict) if model.derived else {}).items()}
 
     lo, hi = x_range if x_range else (float(x.min()), float(x.max()))
-    cx = np.linspace(lo, hi, n_curve)
+    # On a log X axis, space the curve points logarithmically so it stays smooth.
+    cx = np.geomspace(lo, hi, n_curve) if log_x_grid and lo > 0 else np.linspace(lo, hi, n_curve)
     cy = model.func(cx, *popt)
     if np.all(np.isfinite(pcov)):
         J = _jacobian(model.func, cx, popt)
@@ -145,5 +149,6 @@ def fit_model(
         curve_x=cx.tolist(), curve_y=cy.tolist(),
         conf_low=(cy - conf).tolist(), conf_high=(cy + conf).tolist(),
         pred_low=(cy - pred).tolist(), pred_high=(cy + pred).tolist(),
+        resid_x=x.tolist(), resid_y=resid.tolist(),
         warnings=notes,
     )

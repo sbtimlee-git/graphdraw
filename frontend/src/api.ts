@@ -39,6 +39,8 @@ export interface FitResult {
   conf_high: Num[]
   pred_low: Num[]
   pred_high: Num[]
+  resid_x: number[]
+  resid_y: number[]
   warnings: string[]
 }
 
@@ -75,6 +77,7 @@ export interface AnalyzeRequest {
   series: SeriesData[]
   model: string
   x_transform: XTransform
+  x_scale: 'linear' | 'log'
   error: ErrorKind
 }
 
@@ -84,6 +87,17 @@ export interface Style {
   y_label?: string
   band: Band
   dpi: number
+  x_scale?: 'linear' | 'log'
+  y_scale?: 'linear' | 'log'
+  x_min?: number | null
+  x_max?: number | null
+  y_min?: number | null
+  y_max?: number | null
+  points?: 'mean' | 'individual'
+  marker_size?: number
+  line_width?: number
+  legend?: boolean | null
+  series?: { color?: string; marker?: string }[]
 }
 
 export interface Grid {

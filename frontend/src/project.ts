@@ -11,6 +11,55 @@ export const FORMAT_LABELS: Record<TableFormat, string> = {
   mean_sem_n: 'Mean, SEM, N',
 }
 
+// ------------------------------------------------------------ graph style
+export type MarkerId = 'circle' | 'square' | 'triangle-up' | 'triangle-down' | 'diamond' | 'cross' | 'x'
+export const MARKERS: MarkerId[] = ['circle', 'square', 'triangle-up', 'triangle-down', 'diamond', 'cross', 'x']
+// Prism's default series styling; shared by preview and export.
+export const PALETTE = ['#000000', '#E41A1C', '#1F4FE0', '#1A9850', '#984EA3', '#FF7F00', '#A65628']
+
+export interface SeriesStyle {
+  color?: string
+  marker?: MarkerId
+}
+
+export interface GraphStyle {
+  xScale: 'linear' | 'log'
+  yScale: 'linear' | 'log'
+  xMin: string
+  xMax: string
+  yMin: string
+  yMax: string
+  points: 'mean' | 'individual'
+  markerSize: number
+  lineWidth: number
+  legend: 'auto' | 'show' | 'hide'
+  showResiduals: boolean
+  series: SeriesStyle[] // by data set index
+}
+
+export const defaultStyle = (): GraphStyle => ({
+  xScale: 'linear',
+  yScale: 'linear',
+  xMin: '',
+  xMax: '',
+  yMin: '',
+  yMax: '',
+  points: 'mean',
+  markerSize: 7,
+  lineWidth: 2,
+  legend: 'auto',
+  showResiduals: false,
+  series: [],
+})
+
+export const seriesColor = (st: GraphStyle, i: number) => st.series[i]?.color || PALETTE[i % PALETTE.length]
+export const seriesMarker = (st: GraphStyle, i: number): MarkerId => st.series[i]?.marker || MARKERS[i % MARKERS.length]
+
+/** Fill in fields added after a project file was saved. */
+export function withDefaults(p: Project): Project {
+  return { ...p, style: { ...defaultStyle(), ...(p.style ?? {}) } }
+}
+
 export interface Project {
   version: 2
   format: TableFormat
@@ -26,6 +75,7 @@ export interface Project {
   title: string
   xLabel: string
   yLabel: string
+  style: GraphStyle
 }
 
 export interface TableShape {
@@ -122,6 +172,7 @@ export function buildRequest(p: Project): AnalyzeRequest {
     series,
     model: p.model,
     x_transform: p.xTransform,
+    x_scale: p.style.xScale,
     error: p.error,
   }
 }
@@ -136,6 +187,7 @@ const BASE_SETTINGS = {
   title: '',
   xLabel: 'X',
   yLabel: 'Y',
+  style: defaultStyle(),
 }
 
 export function blankProject(shape: TableShape): Project {
@@ -260,4 +312,21 @@ export function sampleSummaryProject(): Project {
     return out
   })
   return { ...rep, format: 'mean_sd_n', rows, error: 'sd', title: 'Dose–response (Mean ± SD, N)' }
+}
+
+/**
+ * Empty data sets are not sent for analysis, so result series may be a subset
+ * of the table's data sets. Resolve each result series' color/marker by its
+ * data set (stable even when another set is empty).
+ */
+export function alignStyle(p: Project, resultNames: string[]): GraphStyle {
+  const names = p.groups.map((g, i) => g.trim() || defaultGroupName(i))
+  return {
+    ...p.style,
+    series: resultNames.map((n, i) => {
+      const gi = names.indexOf(n)
+      const idx = gi >= 0 ? gi : i
+      return { color: seriesColor(p.style, idx), marker: seriesMarker(p.style, idx) }
+    }),
+  }
 }

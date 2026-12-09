@@ -1,10 +1,8 @@
 import Plotly from 'plotly.js-dist-min'
 import { useEffect, useMemo, useRef } from 'react'
 import type { AnalysisResult, Band } from '../api'
+import { parseCell, seriesColor, seriesMarker, type GraphStyle } from '../project'
 
-// Same palette/markers as the backend matplotlib theme, so preview == export.
-export const PALETTE = ['#000000', '#E41A1C', '#1F4FE0', '#1A9850', '#984EA3', '#FF7F00', '#A65628']
-const MARKERS = ['circle', 'square', 'triangle-up', 'triangle-down', 'diamond', 'cross', 'x']
 const FONT = 'Arial, Helvetica, sans-serif'
 
 interface Props {
@@ -13,6 +11,7 @@ interface Props {
   title: string
   xLabel: string
   yLabel: string
+  style: GraphStyle
 }
 
 function hexA(hex: string, a: number) {
@@ -20,84 +19,148 @@ function hexA(hex: string, a: number) {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
 }
 
-const prismAxis = (title: string): Partial<Plotly.LayoutAxis> => ({
-  title: { text: `<b>${title}</b>`, font: { size: 15, family: FONT } },
-  showline: true,
-  linewidth: 2,
-  linecolor: '#000',
-  ticks: 'outside',
-  tickwidth: 2,
-  ticklen: 6,
-  tickcolor: '#000',
-  tickfont: { size: 13, family: FONT, color: '#000' },
-  showgrid: false,
-  zeroline: false,
-  mirror: false,
-})
+/** Prism look: thick black axis lines, outward ticks, no grid, bold titles. */
+function prismAxis(title: string, scale: 'linear' | 'log', minS = '', maxS = '', lw = 2): Partial<Plotly.LayoutAxis> {
+  const axis: Record<string, unknown> = {
+    title: { text: `<b>${title}</b>`, font: { size: 15, family: FONT } },
+    type: scale,
+    showline: true,
+    linewidth: lw,
+    linecolor: '#000',
+    ticks: 'outside',
+    tickwidth: lw,
+    ticklen: 6,
+    tickcolor: '#000',
+    tickfont: { size: 13, family: FONT, color: '#000' },
+    showgrid: false,
+    zeroline: false,
+    mirror: false,
+  }
+  // Plotly log axes take ranges in log10 units; null = auto on that side.
+  const conv = (v: number | null) => (v === null ? null : scale === 'log' ? (v > 0 ? Math.log10(v) : null) : v)
+  const lo = conv(parseCell(minS))
+  const hi = conv(parseCell(maxS))
+  if (lo !== null || hi !== null) {
+    axis.range = [lo, hi]
+    axis.autorange = lo !== null && hi !== null ? false : lo !== null ? 'max' : 'min'
+  }
+  return axis as Partial<Plotly.LayoutAxis>
+}
 
-export function GraphView({ result, band, title, xLabel, yLabel }: Props) {
+function usePlot(data: Plotly.Data[], layout: Partial<Plotly.Layout>) {
   const ref = useRef<HTMLDivElement>(null)
-
-  const data = useMemo(() => {
-    const traces: Plotly.Data[] = []
-    result?.series.forEach((s, i) => {
-      const color = PALETTE[i % PALETTE.length]
-      const fit = s.fit
-      if (fit && band !== 'none') {
-        const lo = band === 'confidence' ? fit.conf_low : fit.pred_low
-        const hi = band === 'confidence' ? fit.conf_high : fit.pred_high
-        traces.push(
-          { x: fit.curve_x, y: lo, mode: 'lines', line: { color, width: 1, dash: 'dash' }, hoverinfo: 'skip', showlegend: false },
-          {
-            x: fit.curve_x, y: hi, mode: 'lines', fill: 'tonexty', fillcolor: hexA(color, 0.12),
-            line: { color, width: 1, dash: 'dash' }, hoverinfo: 'skip', showlegend: false,
-          },
-        )
-      }
-      if (fit) {
-        traces.push({
-          x: fit.curve_x, y: fit.curve_y, mode: 'lines', line: { color, width: 2.5 },
-          name: `${s.name} fit`, hoverinfo: 'skip', showlegend: false,
-        })
-      }
-      const hasErr = s.err.some((e) => e !== null)
-      traces.push({
-        x: s.x, y: s.mean, mode: 'markers', name: s.name, type: 'scatter',
-        marker: { color, size: 9, symbol: MARKERS[i % MARKERS.length] },
-        error_y: hasErr
-          ? { type: 'data', array: s.err.map((e) => e ?? 0), color, thickness: 1.5, width: 5, visible: true }
-          : undefined,
-        hovertemplate: `${s.name}<br>X=%{x:.4g}<br>Y=%{y:.4g}<extra></extra>`,
-      })
-    })
-    return traces
-  }, [result, band])
-
-  const layout = useMemo<Partial<Plotly.Layout>>(
-    () => ({
-      title: title ? { text: `<b>${title}</b>`, font: { size: 17, family: FONT } } : undefined,
-      xaxis: prismAxis(xLabel),
-      yaxis: prismAxis(yLabel),
-      font: { family: FONT, color: '#000' },
-      paper_bgcolor: '#fff',
-      plot_bgcolor: '#fff',
-      showlegend: (result?.series.length ?? 0) > 1,
-      legend: { font: { size: 13, family: FONT }, bgcolor: 'rgba(0,0,0,0)', x: 1.02, y: 1, traceorder: 'normal' },
-      margin: { l: 70, r: 20, t: title ? 50 : 20, b: 60 },
-    }),
-    [title, xLabel, yLabel, result],
-  )
-
   useEffect(() => {
     if (ref.current) Plotly.react(ref.current, data, layout, { displaylogo: false, responsive: true })
   }, [data, layout])
-
   useEffect(() => {
     const el = ref.current
     return () => {
       if (el) Plotly.purge(el)
     }
   }, [])
+  return ref
+}
 
-  return <div ref={ref} className="plot" />
+export function GraphView({ result, band, title, xLabel, yLabel, style }: Props) {
+  const data = useMemo(() => {
+    const traces: Plotly.Data[] = []
+    result?.series.forEach((s, i) => {
+      const color = seriesColor(style, i)
+      const symbol = seriesMarker(style, i)
+      const fit = s.fit
+      if (fit && band !== 'none') {
+        const lo = band === 'confidence' ? fit.conf_low : fit.pred_low
+        const hi = band === 'confidence' ? fit.conf_high : fit.pred_high
+        const edge = { color, width: style.lineWidth / 2, dash: 'dash' as const }
+        traces.push(
+          { x: fit.curve_x, y: lo, mode: 'lines', line: edge, hoverinfo: 'skip', showlegend: false },
+          { x: fit.curve_x, y: hi, mode: 'lines', fill: 'tonexty', fillcolor: hexA(color, 0.12), line: edge, hoverinfo: 'skip', showlegend: false },
+        )
+      }
+      if (fit) {
+        traces.push({
+          x: fit.curve_x, y: fit.curve_y, mode: 'lines', line: { color, width: style.lineWidth },
+          name: `${s.name} fit`, hoverinfo: 'skip', showlegend: false,
+        })
+      }
+      if (style.points === 'individual') {
+        traces.push({
+          x: s.points.x, y: s.points.y, mode: 'markers', name: s.name, type: 'scatter',
+          marker: { color, size: style.markerSize * 1.0, symbol },
+          hovertemplate: `${s.name}<br>X=%{x:.4g}<br>Y=%{y:.4g}<extra></extra>`,
+        })
+      } else {
+        const hasErr = s.err.some((e) => e !== null)
+        traces.push({
+          x: s.x, y: s.mean, mode: 'markers', name: s.name, type: 'scatter',
+          marker: { color, size: style.markerSize * 1.3, symbol },
+          error_y: hasErr
+            ? { type: 'data', array: s.err.map((e) => e ?? 0), color, thickness: style.lineWidth * 0.75, width: 5, visible: true }
+            : undefined,
+          hovertemplate: `${s.name}<br>X=%{x:.4g}<br>Y=%{y:.4g}<extra></extra>`,
+        })
+      }
+    })
+    return traces
+  }, [result, band, style])
+
+  const showLegend = style.legend === 'auto' ? (result?.series.length ?? 0) > 1 : style.legend === 'show'
+  const layout = useMemo<Partial<Plotly.Layout>>(
+    () => ({
+      title: title ? { text: `<b>${title}</b>`, font: { size: 17, family: FONT } } : undefined,
+      xaxis: prismAxis(xLabel, style.xScale, style.xMin, style.xMax, style.lineWidth),
+      yaxis: prismAxis(yLabel, style.yScale, style.yMin, style.yMax, style.lineWidth),
+      font: { family: FONT, color: '#000' },
+      paper_bgcolor: '#fff',
+      plot_bgcolor: '#fff',
+      showlegend: showLegend,
+      legend: { font: { size: 13, family: FONT }, bgcolor: 'rgba(0,0,0,0)', x: 1.02, y: 1, traceorder: 'normal' },
+      margin: { l: 70, r: 20, t: title ? 50 : 20, b: 60 },
+    }),
+    [title, xLabel, yLabel, style, showLegend],
+  )
+
+  const ref = usePlot(data, layout)
+  return (
+    <>
+      <div ref={ref} className="plot" />
+      {style.showResiduals && <ResidualPlot result={result} style={style} xLabel={xLabel} />}
+    </>
+  )
+}
+
+/** Residuals (Y − fitted Y) vs X — a quick check for systematic misfit. */
+function ResidualPlot({ result, style, xLabel }: { result: AnalysisResult | null; style: GraphStyle; xLabel: string }) {
+  const fitted = result?.series.some((s) => s.fit) ?? false
+  const data = useMemo(() => {
+    const traces: Plotly.Data[] = []
+    result?.series.forEach((s, i) => {
+      if (!s.fit) return
+      traces.push({
+        x: s.fit.resid_x, y: s.fit.resid_y, mode: 'markers', name: s.name, type: 'scatter',
+        marker: { color: seriesColor(style, i), size: style.markerSize, symbol: seriesMarker(style, i) },
+        hovertemplate: `${s.name}<br>X=%{x:.4g}<br>residual=%{y:.4g}<extra></extra>`,
+      })
+    })
+    return traces
+  }, [result, style])
+  const layout = useMemo<Partial<Plotly.Layout>>(
+    () => ({
+      xaxis: prismAxis(xLabel, style.xScale, style.xMin, style.xMax, style.lineWidth),
+      yaxis: { ...prismAxis('Residual', 'linear', '', '', style.lineWidth), zeroline: true, zerolinecolor: '#888', zerolinewidth: 1 },
+      font: { family: FONT, color: '#000' },
+      showlegend: false,
+      margin: { l: 70, r: 20, t: 10, b: 55 },
+      paper_bgcolor: '#fff',
+      plot_bgcolor: '#fff',
+    }),
+    [xLabel, style],
+  )
+  const ref = usePlot(data, layout)
+  return (
+    <div className="residuals">
+      <h3>Residuals {fitted ? '' : <small>(choose a fit model)</small>}</h3>
+      <div ref={ref} className="plot residual-plot" />
+    </div>
+  )
 }

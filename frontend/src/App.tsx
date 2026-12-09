@@ -2,10 +2,14 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, ENGINE, type AnalysisResult, type Band, type ErrorKind, type ExportFormat, type ModelInfo, type XTransform } from './api'
 import { subscribeStatus } from './pyodideEngine'
 import { DataGrid } from './components/DataGrid'
+import { StylePanel } from './components/StylePanel'
 import { TableSetup } from './components/TableSetup'
 import { GraphView } from './components/GraphView'
 import { ResultsTable } from './components/ResultsTable'
-import { blankProject, buildRequest, FORMAT_LABELS, projectFromGrid, reshape, sampleProject, sampleSummaryProject, type Project } from './project'
+import {
+  alignStyle, blankProject, buildRequest, defaultGroupName, FORMAT_LABELS, parseCell, projectFromGrid, reshape,
+  sampleProject, sampleSummaryProject, withDefaults, type Project,
+} from './project'
 import './App.css'
 
 function download(blob: Blob, name: string) {
@@ -29,6 +33,10 @@ export default function App() {
   const request = useMemo(() => buildRequest(project), [project])
   const requestKey = JSON.stringify(request)
   const model = models.find((m) => m.id === project.model)
+  const graphStyle = useMemo(
+    () => alignStyle(project, result?.series.map((s) => s.name) ?? request.series.map((s) => s.name)),
+    [project, result, request],
+  )
   const set = <K extends keyof Project>(k: K, v: Project[K]) => setProject((p) => ({ ...p, [k]: v }))
 
   const [engineStatus, setEngineStatus] = useState<string | null>(null)
@@ -77,7 +85,7 @@ export default function App() {
     try {
       const p = JSON.parse(await f.text()) as Project
       if (p.version !== 2 || !Array.isArray(p.rows) || !Array.isArray(p.groups)) throw new Error('Not a GraphDraw project file')
-      setProject(p)
+      setProject(withDefaults(p))
     } catch (e) {
       setError((e as Error).message)
     }
@@ -87,7 +95,15 @@ export default function App() {
     try {
       const blob = await api.export(
         request,
-        { title: project.title, x_label: project.xLabel, y_label: project.yLabel, band: project.band, dpi: 300 },
+        {
+          title: project.title, x_label: project.xLabel, y_label: project.yLabel, band: project.band, dpi: 300,
+          x_scale: graphStyle.xScale, y_scale: graphStyle.yScale,
+          x_min: parseCell(graphStyle.xMin), x_max: parseCell(graphStyle.xMax),
+          y_min: parseCell(graphStyle.yMin), y_max: parseCell(graphStyle.yMax),
+          points: graphStyle.points, marker_size: graphStyle.markerSize, line_width: graphStyle.lineWidth,
+          legend: graphStyle.legend === 'auto' ? null : graphStyle.legend === 'show',
+          series: graphStyle.series,
+        },
         format,
       )
       download(blob, `${project.title || 'graph'}.${format}`)
@@ -190,7 +206,13 @@ export default function App() {
             <input placeholder="X axis" value={project.xLabel} onChange={(e) => set('xLabel', e.target.value)} />
             <input placeholder="Y axis" value={project.yLabel} onChange={(e) => set('yLabel', e.target.value)} />
           </div>
-          <GraphView result={result} band={project.band} title={project.title} xLabel={project.xLabel} yLabel={project.yLabel} />
+          <StylePanel
+            style={project.style}
+            seriesNames={project.groups.map((g, i) => g.trim() || defaultGroupName(i))}
+            onChange={(st) => set('style', st)}
+          />
+          <GraphView result={result} band={project.band} title={project.title} xLabel={project.xLabel}
+            yLabel={project.yLabel} style={graphStyle} />
           <h2>Results</h2>
           <ResultsTable result={result} />
         </div>

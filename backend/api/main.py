@@ -36,8 +36,14 @@ class AnalyzeIn(BaseModel):
     series: list[SeriesIn] = Field(min_length=1)
     model: str = "none"
     x_transform: Literal["none", "log10"] = "none"
+    x_scale: Literal["linear", "log"] = "linear"
     error: Literal["sd", "sem", "none"] = "sem"
     conf_level: float = Field(0.95, gt=0, lt=1)
+
+
+class SeriesStyleIn(BaseModel):
+    color: str | None = None
+    marker: Literal["circle", "square", "triangle-up", "triangle-down", "diamond", "cross", "x"] | None = None
 
 
 class StyleIn(BaseModel):
@@ -49,6 +55,13 @@ class StyleIn(BaseModel):
     x_max: float | None = None
     y_min: float | None = None
     y_max: float | None = None
+    x_scale: Literal["linear", "log"] = "linear"
+    y_scale: Literal["linear", "log"] = "linear"
+    points: Literal["mean", "individual"] = "mean"
+    marker_size: float = Field(7, ge=1, le=30)
+    line_width: float = Field(2, ge=0.25, le=10)
+    legend: bool | None = None
+    series: list[SeriesStyleIn] = []
     width: float = 4.5
     height: float = 3.6
     dpi: int = Field(300, ge=72, le=1200)
@@ -69,7 +82,7 @@ def _run(req: AnalyzeIn) -> dict:
         x=req.x,
         series=[core.SeriesInput(**s.model_dump()) for s in req.series],
         model=req.model, x_transform=req.x_transform,
-        error=req.error, conf_level=req.conf_level,
+        error=req.error, conf_level=req.conf_level, x_scale=req.x_scale,
     ))
 
 
