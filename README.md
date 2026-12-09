@@ -44,12 +44,18 @@ npm run dev                    # http://localhost:5173 (/api 는 8000으로 프�
 ```
 
 ## 사용법
-1. **Import CSV/XLSX** 또는 Excel에서 복사해 셀에 붙여넣기
-2. 헤더의 `X` 버튼으로 X열 지정, role 칸의 **시리즈 이름이 같은 열 = 반복값**
-   (`Drug_1`, `Drug_2` … 는 자동으로 묶임)
-3. 모델 선택 → 데이터 수정 시 자동 재계산
-4. 셀 **우클릭 = 값 제외/포함** (Prism의 exclude)
-5. PNG/SVG/PDF(300 dpi, SVG 텍스트 편집 가능), Results CSV, 프로젝트 JSON 저장
+1. **New table** → 설정 바에서 `Format`, `Data sets`(항목 수), `Columns / set`(항목당 열 수), `Rows` 입력 후 **Apply**
+   - 기존 값은 들어갈 자리가 있으면 그대로 유지됩니다.
+2. 테이블 형식 (Prism XY 테이블과 동일)
+   | Format | 항목당 열 | 그래프 오차막대 | 피팅 대상 |
+   |---|---|---|---|
+   | Replicate values | Y1…Yn (직접 지정) | 반복값의 SD/SEM | 모든 반복 점 |
+   | Mean, SD, N | 3 (고정) | 입력한 SD, 또는 SEM = SD/√N | 평균값 |
+   | Mean, SEM, N | 3 (고정) | 입력한 SEM, 또는 SD = SEM·√N | 평균값 |
+3. **Import CSV/XLSX**: 첫 열 = X. `A_1, A_2, A_3` → 반복값 항목 `A`, `A Mean, A SD, A N` → Mean/SD/N 형식으로 자동 인식
+4. Excel에서 복사해 셀에 붙여넣기, 셀 **우클릭 = 값 제외/포함** (Prism의 exclude)
+5. 모델 선택 → 데이터 수정 시 자동 재계산
+6. PNG/SVG/PDF(300 dpi, SVG 텍스트 편집 가능), Results CSV, 프로젝트 JSON 저장
 
 ## 로드맵
 - v0.2: 축 범위/로그축/스타일 패널, 잔차 플롯
