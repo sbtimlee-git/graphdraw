@@ -41,8 +41,9 @@ class AnalyzeIn(BaseModel):
     conf_level: float = Field(0.95, gt=0, lt=1)
     custom_equation: str = Field("", max_length=400)
     custom_initial: dict[str, float | None] = {}
-    compare: Literal["none", "models", "shared"] = "none"
+    compare: Literal["none", "models", "shared", "param"] = "none"
     compare_model: str = "none"
+    compare_param: str = ""
 
 
 class SeriesStyleIn(BaseModel):
@@ -91,7 +92,7 @@ def _run(req: AnalyzeIn) -> dict:
             model=req.model, x_transform=req.x_transform,
             error=req.error, conf_level=req.conf_level, x_scale=req.x_scale,
             custom_equation=req.custom_equation, custom_initial=req.custom_initial,
-            compare=req.compare, compare_model=req.compare_model,
+            compare=req.compare, compare_model=req.compare_model, compare_param=req.compare_param,
         ))
     except ValueError as exc:  # e.g. invalid user-defined equation
         raise HTTPException(400, str(exc)) from exc
@@ -155,7 +156,8 @@ class GroupsIn(BaseModel):
     test: str = "none"
     posthoc: str = "tukey"
     error: Literal["sd", "sem", "ci95", "none"] = "sem"
-    plot: Literal["bar", "dot"] = "bar"
+    plot: Literal["bar", "dot", "box", "violin"] = "bar"
+    whiskers: Literal["minmax", "tukey"] = "minmax"
     show_ns: bool = False
 
 

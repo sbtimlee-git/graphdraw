@@ -82,6 +82,13 @@ def render_xy(result: dict, style: dict | None = None, fmt: str = "png") -> byte
             if alt:
                 ax.plot(alt["curve_x"], alt["curve_y"], color=color, lw=lw * 0.8, ls=(0, (5, 3)), zorder=2)
 
+        names = [s["name"] for s in result["series"]]
+        for g in result.get("global_curves") or []:
+            i = names.index(g["name"]) if g["name"] in names else 0
+            custom = per_series[i] if i < len(per_series) and per_series[i] else {}
+            ax.plot(g["curve_x"], g["curve_y"], color=custom.get("color") or PALETTE[i % len(PALETTE)],
+                    lw=lw * 0.8, ls=(0, (5, 3)), zorder=2)
+
         shared = result.get("shared_fit")
         if shared:
             ax.plot(shared["curve_x"], shared["curve_y"], color="#777777", lw=lw, ls=(0, (5, 3)),
@@ -111,6 +118,29 @@ def render_xy(result: dict, style: dict | None = None, fmt: str = "png") -> byte
     return buf.getvalue()
 
 
+def _draw_shape(ax, sh: dict, color: str, lw: float, outliers: bool = True) -> None:
+    """Box (q1–q3, median, whiskers) or violin (KDE outline + quartile lines)."""
+    x, half = sh["x"], sh["half"]
+    v = sh.get("violin")
+    if v:
+        ys, w = np.array(v["y"]), np.array(v["w"])
+        ax.fill_betweenx(ys, x - w, x + w, facecolor=color, alpha=0.18, edgecolor=color, lw=lw, zorder=1)
+        bw = half * 0.5
+        ax.plot([x - bw, x + bw], [sh["median"]] * 2, color=color, lw=lw, zorder=3)
+        for q in (sh["q1"], sh["q3"]):
+            ax.plot([x - bw * 0.6, x + bw * 0.6], [q, q], color=color, lw=lw * 0.6, ls=(0, (3, 2)), zorder=3)
+        return
+    bw = half * 0.8
+    ax.add_patch(plt.Rectangle((x - bw, sh["q1"]), 2 * bw, sh["q3"] - sh["q1"], facecolor="white",
+                               edgecolor=color, lw=lw, zorder=1))
+    ax.plot([x - bw, x + bw], [sh["median"]] * 2, color=color, lw=lw * 1.2, zorder=2)
+    for a, b in ((sh["q3"], sh["hi"]), (sh["q1"], sh["lo"])):
+        ax.plot([x, x], [a, b], color=color, lw=lw * 0.75, zorder=1)
+        ax.plot([x - bw * 0.4, x + bw * 0.4], [b, b], color=color, lw=lw * 0.75, zorder=1)
+    if outliers and sh["outliers"]:
+        ax.plot([x] * len(sh["outliers"]), sh["outliers"], "o", mfc="none", mec=color, ms=5, zorder=4)
+
+
 def render_groups(result: dict, style: dict | None = None, fmt: str = "png") -> bytes:
     """Bar / dot plot for Column & Grouped tables with significance brackets."""
     style = style or {}
@@ -131,7 +161,13 @@ def render_groups(result: dict, style: dict | None = None, fmt: str = "png") -> 
             err = np.array([np.nan if e is None else e for e in s["err"]], dtype=float)
             ok = np.isfinite(mean)
             yerr = np.nan_to_num(err[ok]) if np.isfinite(err).any() else None
-            if result.get("plot") == "dot":
+            if result.get("plot") in ("box", "violin"):
+                for sh in s.get("shapes") or []:
+                    if sh:
+                        _draw_shape(ax, sh, color, lw, outliers=not show_points)
+                ax.plot([], [], "s", color=color, mfc="white", label=s["name"])
+                label = None
+            elif result.get("plot") == "dot":
                 # Prism "scatter dot plot": mean line + error bars over the points
                 ax.hlines(mean[ok], x[ok] - bw * 0.35, x[ok] + bw * 0.35, color=color, lw=lw, zorder=3)
                 ax.errorbar(x[ok], mean[ok], yerr=yerr, fmt="none", ecolor=color, elinewidth=lw * 0.75,

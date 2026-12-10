@@ -1,6 +1,6 @@
 // Project state: the single JSON document that is saved/loaded (web: download,
 // desktop: local file). Keep it plain data so the format stays portable.
-import type { AnalyzeRequest, Band, CellData, CompareMode, ErrorKind, GroupsRequest, Num, XTransform } from './api'
+import type { AnalyzeRequest, Band, CellData, CompareMode, ErrorKind, GroupsRequest, Num, PlotKind, XTransform } from './api'
 
 /** Prism-style XY table formats. */
 export type TableFormat = 'replicates' | 'mean_sd_n' | 'mean_sem_n'
@@ -84,7 +84,8 @@ const GROUP_SETTINGS = {
   test: 'none',
   posthoc: 'tukey',
   groupError: 'sem' as GroupError,
-  plotKind: 'bar' as 'bar' | 'dot',
+  plotKind: 'bar' as PlotKind,
+  whiskers: 'minmax' as 'minmax' | 'tukey',
   showPoints: true,
   showNs: false,
   xRotation: 0,
@@ -93,6 +94,7 @@ const GROUP_SETTINGS = {
   customInit: {} as Record<string, string>,
   compare: 'none' as CompareMode,
   compareModel: 'none',
+  compareParam: '',
 }
 
 const EQ_FUNCS = new Set(['exp', 'ln', 'log', 'log10', 'log2', 'sqrt', 'abs', 'sin', 'cos', 'tan', 'arctan', 'atan',
@@ -114,7 +116,8 @@ export interface Project {
   test: string
   posthoc: string
   groupError: GroupError
-  plotKind: 'bar' | 'dot'
+  plotKind: PlotKind
+  whiskers: 'minmax' | 'tukey'
   showPoints: boolean
   showNs: boolean
   xRotation: number
@@ -122,6 +125,7 @@ export interface Project {
   customInit: Record<string, string>
   compare: CompareMode
   compareModel: string
+  compareParam: string
   format: TableFormat
   xTitle: string
   groups: string[] // data set names (one header block each)
@@ -257,7 +261,11 @@ export function buildRequest(p: Project): AnalyzeRequest {
       }
       : {}),
     ...(p.model !== 'none' && p.compare !== 'none'
-      ? { compare: p.compare, compare_model: p.compare === 'models' ? p.compareModel : 'none' }
+      ? {
+        compare: p.compare,
+        compare_model: p.compare === 'models' ? p.compareModel : 'none',
+        ...(p.compare === 'param' ? { compare_param: p.compareParam } : {}),
+      }
       : {}),
   }
 }
@@ -279,6 +287,7 @@ export function buildGroupsRequest(p: Project): GroupsRequest {
     posthoc: p.posthoc,
     error: p.groupError,
     plot: p.plotKind,
+    whiskers: p.whiskers,
     show_ns: p.showNs,
   }
   if (p.tableType === 'column') {

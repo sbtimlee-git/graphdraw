@@ -87,3 +87,23 @@ def compare_shared(shared_fit: dict, separate_fits: list[dict], alpha: float = 0
         ("Separate curves" if ft["prefer_alt"] else "One curve for all data sets"),
         **ab,
     }
+
+
+def compare_param(glob: dict, separate_fits: list[dict], alpha: float = 0.05) -> dict:
+    """Null: ``glob['param']`` shared by all data sets. Alternative: separate fits."""
+    p = glob["param"]
+    k_sep = sum(len(f["params"]) for f in separate_fits)
+    ss_alt = sum(f["sse"] for f in separate_fits)
+    df_alt = sum(f["dof"] for f in separate_fits)
+    ft = _f_test(glob["sse"], glob["dof"], ss_alt, df_alt, alpha)
+    null_name, alt_name = f"Shared {p}", f"Different {p} for each data set"
+    return {
+        "kind": "param", "param": p, "n": glob["n"], "data_sets": len(separate_fits),
+        "k_shared": glob["k"], "k_separate": k_sep,
+        "sse_shared": glob["sse"], "df_shared": glob["dof"], "sse_separate": ss_alt, "df_separate": df_alt,
+        "shared_value": glob["value"], "shared_se": glob["se"],
+        "shared_ci_low": glob["ci_low"], "shared_ci_high": glob["ci_high"],
+        "f": ft["f"], "dfn": ft["dfn"], "dfd": ft["dfd"], "p": ft["p"],
+        "f_preferred": None if ft["prefer_alt"] is None else (alt_name if ft["prefer_alt"] else null_name),
+        **_aicc_block(null_name, aicc(glob["sse"], glob["n"], glob["k"]), alt_name, aicc(ss_alt, glob["n"], k_sep)),
+    }

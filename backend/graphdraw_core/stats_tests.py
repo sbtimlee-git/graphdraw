@@ -253,7 +253,35 @@ def anova_oneway(cells: list[Cell], posthoc: str) -> dict:
     return {"name": name, "rows": rows, "comparisons": comps, "posthoc": POSTHOC_NAMES.get(posthoc, "")}
 
 
-def kruskal(cells: list[Cell]) -> dict:
+def dunn(cells: list[Cell]) -> list[dict]:
+    """Dunn's multiple comparisons after Kruskal–Wallis (all pairs).
+
+    z = (R̄i − R̄j) / sqrt((N(N+1)/12 − Σ(t³−t)/(12(N−1))) · (1/ni + 1/nj)),
+    two-sided P adjusted for the number of comparisons (Bonferroni, as in Prism).
+    ``diff`` is the mean-rank difference (j − i); no CI is reported.
+    """
+    allv = np.concatenate([c.values for c in cells])
+    ranks = stats.rankdata(allv)
+    N = len(allv)
+    _, counts = np.unique(allv, return_counts=True)
+    tie = float(np.sum(counts**3 - counts)) / (12 * (N - 1)) if N > 1 else 0.0
+    var0 = N * (N + 1) / 12 - tie
+    mean_rank, start = [], 0
+    for c in cells:
+        mean_rank.append(float(ranks[start:start + len(c.values)].mean()))
+        start += len(c.values)
+    pairs = list(combinations(range(len(cells)), 2))
+    out = []
+    for i, j in pairs:
+        a, b = cells[i], cells[j]
+        se = math.sqrt(var0 * (1 / len(a.values) + 1 / len(b.values)))
+        z = (mean_rank[j] - mean_rank[i]) / se if se > 0 else float("inf")
+        p = min(1.0, float(2 * stats.norm.sf(abs(z))) * len(pairs))
+        out.append(_comparison(i, j, a, b, mean_rank[j] - mean_rank[i], float("nan"), float("nan"), p))
+    return out
+
+
+def kruskal(cells: list[Cell], posthoc: str = "dunn") -> dict:
     _need(cells, min_k=2, raw=True, min_n=1)
     res = stats.kruskal(*[c.values for c in cells])
     p = float(res.pvalue)
@@ -264,7 +292,10 @@ def kruskal(cells: list[Cell]) -> dict:
         ("P value summary", stars(p)),
         ("Do the medians vary significantly (P < 0.05)?", "Yes" if p < 0.05 else "No"),
     ]
-    return {"name": "Kruskal-Wallis test", "rows": rows, "comparisons": []}
+    if posthoc == "none" or len(cells) < 3:
+        return {"name": "Kruskal-Wallis test", "rows": rows, "comparisons": []}
+    return {"name": "Kruskal-Wallis test + Dunn's multiple comparisons", "rows": rows,
+            "comparisons": dunn(cells), "posthoc": "Dunn's multiple comparisons (mean rank diff.)"}
 
 
 # ------------------------------------------------------------ two-way

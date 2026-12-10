@@ -6,9 +6,10 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .data import flatten_points, summarize_replicates, transform_x
-from .compare import compare_shared, compare_two
+from .compare import compare_param, compare_shared, compare_two
 from .custom import custom_model
 from .fitting import FitError, _clean, fit_model
+from .globalfit import fit_shared_param
 from .models import Model, get_model
 
 
@@ -44,8 +45,9 @@ class XYAnalysisRequest:
     custom_initial: dict = field(default_factory=dict)
     # "none" | "models" (model vs compare_model, per data set) |
     # "shared" (one curve for all data sets vs separate curves)
-    compare: str = "none"
+    compare: str = "none"  # also "param": is <compare_param> the same for all data sets?
     compare_model: str = "none"
+    compare_param: str = ""
 
 
 def _arr(values, length: int | None = None) -> np.ndarray:
@@ -84,6 +86,7 @@ def run_xy_analysis(req: XYAnalysisRequest) -> dict:
         alt = resolve_model(req.compare_model, req)
     pooled_x: list[np.ndarray] = []
     pooled_y: list[np.ndarray] = []
+    pooled_names: list[str] = []
     fit_kw = {"conf_level": req.conf_level, "log_x_grid": req.x_scale == "log"}
     for s in req.series:
         if s.mean is not None:
@@ -123,6 +126,7 @@ def run_xy_analysis(req: XYAnalysisRequest) -> dict:
         if entry["fit"]:
             pooled_x.append(xs)
             pooled_y.append(ys)
+            pooled_names.append(s.name)
         out_series.append(entry)
 
     out = {"model": req.model, "x_transform": req.x_transform, "error": req.error, "series": out_series}
@@ -139,4 +143,16 @@ def run_xy_analysis(req: XYAnalysisRequest) -> dict:
                 out["comparison"] = compare_shared(shared, fitted)
             except FitError as exc:
                 out["comparison_error"] = f"Shared fit failed: {exc}"
+    if model is not None and req.compare == "param":
+        fitted = [s["fit"] for s in out_series if s["fit"]]
+        if len(fitted) < 2:
+            out["comparison_error"] = "Need at least two fitted data sets to compare."
+        else:
+            try:
+                glob = fit_shared_param(model, list(zip(pooled_names, pooled_x, pooled_y)), req.compare_param,
+                                        fitted, **fit_kw)
+                out["global_curves"] = glob["curves"]
+                out["comparison"] = compare_param(glob, fitted)
+            except (FitError, ValueError) as exc:
+                out["comparison_error"] = str(exc)
     return _clean(out)

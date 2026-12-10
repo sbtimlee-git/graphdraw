@@ -109,6 +109,13 @@ export function GraphView({ result, band, title, xLabel, yLabel, style }: Props)
         })
       }
     })
+    result?.global_curves?.forEach((g) => {
+      const i = Math.max(0, result.series.findIndex((s) => s.name === g.name))
+      traces.push({
+        x: g.curve_x, y: g.curve_y, mode: 'lines', hoverinfo: 'skip', showlegend: false,
+        line: { color: seriesColor(style, i), width: style.lineWidth * 0.8, dash: 'dash' }, name: `${g.name} (shared)`,
+      })
+    })
     if (result?.shared_fit) {
       traces.push({
         x: result.shared_fit.curve_x, y: result.shared_fit.curve_y, mode: 'lines',

@@ -68,4 +68,9 @@ npm run dev                    # http://localhost:5173 (/api 는 8000으로 프�
   - Compare: 두 모델 비교(extra sum-of-squares F test — nested일 때, AICc + 각 모델이 맞을 확률), “한 곡선이 모든 데이터셋에 맞는가?” (shared vs separate)
   - User-defined equation: `Y = Span*exp(-K*X) + Plateau` 처럼 입력, X 외의 이름은 자동으로 파라미터, 초기값 지정 가능 (AST 화이트리스트로 안전하게 평가)
   - F/P 값은 statsmodels `anova_lm`과 교차검증
+- ~~v0.5: Dunn's 사후검정, Box/Violin 플롯, 파라미터 공유 Global fit~~ ✅
+  - Kruskal-Wallis 사후검정으로 Dunn's multiple comparisons (동점 보정 + Bonferroni, `scikit-posthocs`와 교차검증) 및 유의성 브래킷
+  - Column/Grouped 그래프에 Box & whiskers (Min–Max / Tukey 1.5×IQR) 및 Violin plot 추가 (프리뷰·내보내기 동일 형상)
+  - Compare: “특정 파라미터가 모든 데이터셋에서 같은가?” (예: LogEC50 공유 global fit, 공유값 ± SE/95% CI, F-test/AICc, 점선 귀무가설 곡선)
 - Desktop: Tauri + PyInstaller sidecar (`VITE_API_BASE` 를 로컬 sidecar 주소로)
+

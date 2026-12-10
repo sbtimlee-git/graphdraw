@@ -85,6 +85,21 @@ export interface ModelComparison extends ComparisonCommon {
   df_b: number
   f_note: string | null
 }
+export interface ParamComparison extends ComparisonCommon {
+  kind: 'param'
+  param: string
+  data_sets: number
+  k_shared: number
+  k_separate: number
+  sse_shared: Num
+  df_shared: number
+  sse_separate: Num
+  df_separate: number
+  shared_value: Num
+  shared_se: Num
+  shared_ci_low: Num
+  shared_ci_high: Num
+}
 export interface SharedComparison extends ComparisonCommon {
   kind: 'shared'
   k_shared: number
@@ -103,11 +118,12 @@ export interface AnalysisResult {
   series: SeriesResult[]
   compare_names?: [string, string]
   shared_fit?: FitResult
-  comparison?: SharedComparison
+  comparison?: SharedComparison | ParamComparison
   comparison_error?: string
+  global_curves?: { name: string; curve_x: number[]; curve_y: number[] }[]
 }
 
-export type CompareMode = 'none' | 'models' | 'shared'
+export type CompareMode = 'none' | 'models' | 'shared' | 'param'
 
 export type XTransform = 'none' | 'log10'
 export type ErrorKind = 'sem' | 'sd' | 'none'
@@ -130,6 +146,7 @@ export interface AnalyzeRequest {
   custom_initial?: Record<string, number | null>
   compare?: CompareMode
   compare_model?: string
+  compare_param?: string
 }
 
 export interface Style {
@@ -234,8 +251,24 @@ export interface GroupsRequest {
   test: string
   posthoc: string
   error: 'sem' | 'sd' | 'ci95' | 'none'
-  plot: 'bar' | 'dot'
+  plot: PlotKind
+  whiskers?: 'minmax' | 'tukey'
   show_ns: boolean
+}
+
+export type PlotKind = 'bar' | 'dot' | 'box' | 'violin'
+
+/** Box / violin geometry computed by the core (null = empty cell). */
+export interface ShapeStats {
+  x: number
+  half: number
+  q1: number
+  median: number
+  q3: number
+  lo: number
+  hi: number
+  outliers: number[]
+  violin?: { y: number[]; w: number[] }
 }
 
 export interface Comparison {
@@ -256,10 +289,11 @@ export interface Comparison {
 
 export interface GroupResult {
   table_type: 'column' | 'grouped'
-  plot: 'bar' | 'dot'
+  plot: PlotKind
+  plot_error?: string | null
   error: string
   bar_width: number
-  series: { name: string; x: number[]; mean: Num[]; err: Num[]; n: Num[]; points: { x: number[]; y: number[] } }[]
+  series: { name: string; x: number[]; mean: Num[]; err: Num[]; n: Num[]; points: { x: number[]; y: number[] }; shapes?: (ShapeStats | null)[] }[]
   ticks: { x: number[]; labels: string[] }
   descriptives: { name: string; n: Num; mean: Num; sd: Num; sem: Num; median: Num; min: Num; max: Num }[]
   test: { name: string; rows: [string, string][]; comparisons: Comparison[]; posthoc?: string; error?: string } | null

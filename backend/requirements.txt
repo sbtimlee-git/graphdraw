@@ -9,3 +9,4 @@ python-multipart
 pytest
 httpx
 statsmodels  # dev: cross-checks two-way ANOVA in tests
+scikit-posthocs  # dev only: test cross-check for Dunn's test

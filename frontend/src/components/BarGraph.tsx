@@ -1,6 +1,6 @@
 import Plotly from 'plotly.js-dist-min'
 import { useEffect, useMemo, useRef } from 'react'
-import type { GroupResult } from '../api'
+import type { GroupResult, ShapeStats } from '../api'
 import { parseCell, seriesColor, seriesMarker, type GraphStyle } from '../project'
 
 const FONT = 'Arial, Helvetica, sans-serif'
@@ -39,7 +39,9 @@ export function BarGraph({ result, title, xLabel, yLabel, style, showPoints, xRo
       const errY = hasErr
         ? { type: 'data' as const, array: idx.map((j) => s.err[j] ?? 0), color, thickness: lw * 0.75, width: 6, visible: true }
         : undefined
-      if (result.plot === 'dot') {
+      if (result.plot === 'box' || result.plot === 'violin') {
+        shapeTraces(traces, s.shapes ?? [], s.name, color, lw, grouped, !showPoints)
+      } else if (result.plot === 'dot') {
         // Mean line segments + error bars (Prism "scatter dot plot").
         const lx: (number | null)[] = []
         const ly: (number | null)[] = []
@@ -92,8 +94,9 @@ export function BarGraph({ result, title, xLabel, yLabel, style, showPoints, xRo
   const layout = useMemo<Partial<Plotly.Layout>>(() => {
     const ys: number[] = []
     result?.series.forEach((s) => {
-      s.mean.forEach((m, j) => m !== null && ys.push(m + (s.err[j] ?? 0), m))
+      if (result.plot !== 'box' && result.plot !== 'violin') s.mean.forEach((m, j) => m !== null && ys.push(m + (s.err[j] ?? 0), m))
       if (showPoints) ys.push(...s.points.y)
+      s.shapes?.forEach((sh) => sh && ys.push(sh.lo, sh.hi, ...sh.outliers))
     })
     const dataMax = ys.length ? Math.max(...ys) : 1
     const dataMin = ys.length ? Math.min(...ys) : 0
@@ -144,4 +147,61 @@ export function BarGraph({ result, title, xLabel, yLabel, style, showPoints, xRo
     }
   }, [])
   return <div ref={ref} className="plot" />
+}
+
+function hexA(hex: string, a: number) {
+  const n = parseInt(hex.slice(1), 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
+}
+
+/** Box (quartile box, median, whiskers) or violin (KDE outline + quartiles), same geometry as the export. */
+function shapeTraces(traces: Plotly.Data[], shapes: (ShapeStats | null)[], name: string, color: string, lw: number,
+  legend: boolean, showOutliers: boolean) {
+  let first = true
+  const lines: { x: (number | null)[]; y: (number | null)[] } = { x: [], y: [] }
+  const dashed: { x: (number | null)[]; y: (number | null)[] } = { x: [], y: [] }
+  const out: { x: number[]; y: number[] } = { x: [], y: [] }
+  const seg = (t: typeof lines, x1: number, y1: number, x2: number, y2: number) => {
+    t.x.push(x1, x2, null)
+    t.y.push(y1, y2, null)
+  }
+  for (const sh of shapes) {
+    if (!sh) continue
+    const { x, half } = sh
+    if (sh.violin) {
+      const { y, w } = sh.violin
+      traces.push({
+        x: [...y.map((_, i) => x - w[i]), ...y.map((_, i) => x + w[i]).reverse()],
+        y: [...y, ...[...y].reverse()],
+        mode: 'lines', fill: 'toself', fillcolor: hexA(color, 0.18), line: { color, width: lw },
+        name, showlegend: legend && first, legendgroup: name, hoverinfo: 'skip',
+      })
+      const bw = half * 0.5
+      seg(lines, x - bw, sh.median, x + bw, sh.median)
+      seg(dashed, x - bw * 0.6, sh.q1, x + bw * 0.6, sh.q1)
+      seg(dashed, x - bw * 0.6, sh.q3, x + bw * 0.6, sh.q3)
+    } else {
+      const bw = half * 0.8
+      traces.push({
+        x: [x - bw, x + bw, x + bw, x - bw, x - bw], y: [sh.q1, sh.q1, sh.q3, sh.q3, sh.q1],
+        mode: 'lines', fill: 'toself', fillcolor: '#fff', line: { color, width: lw },
+        name, showlegend: legend && first, legendgroup: name,
+        hovertemplate: `${name}<br>median=${sh.median.toPrecision(4)}<br>Q1=${sh.q1.toPrecision(4)} Q3=${sh.q3.toPrecision(4)}<extra></extra>`,
+      })
+      seg(lines, x - bw, sh.median, x + bw, sh.median)
+      seg(lines, x, sh.q3, x, sh.hi)
+      seg(lines, x, sh.q1, x, sh.lo)
+      seg(lines, x - bw * 0.4, sh.hi, x + bw * 0.4, sh.hi)
+      seg(lines, x - bw * 0.4, sh.lo, x + bw * 0.4, sh.lo)
+      if (showOutliers) sh.outliers.forEach((o) => { out.x.push(x); out.y.push(o) })
+    }
+    first = false
+  }
+  traces.push({ ...lines, mode: 'lines', line: { color, width: lw }, hoverinfo: 'skip', showlegend: false, legendgroup: name })
+  if (dashed.x.length) {
+    traces.push({ ...dashed, mode: 'lines', line: { color, width: lw * 0.6, dash: 'dot' }, hoverinfo: 'skip', showlegend: false })
+  }
+  if (out.x.length) {
+    traces.push({ ...out, mode: 'markers', marker: { color: '#fff', size: 7, line: { color, width: 1.5 } }, showlegend: false, name })
+  }
 }

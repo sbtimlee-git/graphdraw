@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, ENGINE, type AnalysisResult, type GroupResult, type Style, type Band, type ErrorKind, type CompareMode, type ExportFormat, type ModelInfo, type XTransform } from './api'
+import { api, ENGINE, type AnalysisResult, type GroupResult, type Style, type Band, type ErrorKind, type CompareMode, type ExportFormat, type ModelInfo, type PlotKind, type XTransform } from './api'
 import { subscribeStatus } from './pyodideEngine'
 import { DataGrid } from './components/DataGrid'
 import { StylePanel } from './components/StylePanel'
@@ -51,6 +51,14 @@ export default function App() {
     [project, result, gresult, request, isXY],
   )
   const set = <K extends keyof Project>(k: K, v: Project[K]) => setProject((p) => ({ ...p, [k]: v }))
+  const paramList = useMemo(
+    () => (project.model === 'custom' ? equationParams(project.customEq) : model?.params ?? []),
+    [project.model, project.customEq, model],
+  )
+  useEffect(() => {
+    if (project.compare === 'param' && paramList.length && !paramList.includes(project.compareParam))
+      setProject((p) => ({ ...p, compareParam: paramList[0] }))
+  }, [project.compare, project.compareParam, paramList])
 
   const [engineStatus, setEngineStatus] = useState<string | null>(null)
 
@@ -251,12 +259,26 @@ export default function App() {
             <option value="confidence">95% confidence band</option>
             <option value="prediction">95% prediction band</option>
           </select>
-          <select value={project.compare} onChange={(e) => set('compare', e.target.value as CompareMode)}
+          <select value={project.compare} onChange={(e) => {
+              const compare = e.target.value as CompareMode
+              setProject((p) => ({
+                ...p, compare,
+                compareParam: compare === 'param' && !paramList.includes(p.compareParam) ? paramList[0] ?? '' : p.compareParam,
+              }))
+            }}
             disabled={project.model === 'none'} title="Compare fits (extra sum-of-squares F test and AICc)">
             <option value="none">No comparison</option>
             <option value="models">Compare with another model</option>
             <option value="shared">One curve for all data sets?</option>
+            <option value="param">Is a parameter the same for all data sets?</option>
           </select>
+          {project.compare === 'param' && project.model !== 'none' && (
+            <select value={project.compareParam} onChange={(e) => set('compareParam', e.target.value)}
+              title="Parameter shared across data sets (null hypothesis)">
+              {!paramList.includes(project.compareParam) && <option value={project.compareParam} disabled>parameter…</option>}
+              {paramList.map((k) => <option key={k} value={k}>shared {k}?</option>)}
+            </select>
+          )}
           {project.compare === 'models' && project.model !== 'none' && (
             <select value={project.compareModel} onChange={(e) => set('compareModel', e.target.value)}
               title="Alternative model (drawn dashed)">
@@ -268,7 +290,15 @@ export default function App() {
             </select>
           )}
           </>) : (<>
-            <select value={project.test} onChange={(e) => set('test', e.target.value)} title="Statistical test">
+            <select value={project.test} title="Statistical test"
+              onChange={(e) => {
+                const test = e.target.value
+                setProject((p) => ({
+                  ...p, test,
+                  posthoc: test === 'kruskal' ? (p.posthoc === 'none' ? 'none' : 'dunn')
+                    : p.posthoc === 'dunn' ? 'tukey' : p.posthoc,
+                }))
+              }}>
               {(project.tableType === 'column' ? COLUMN_TESTS : GROUPED_TESTS).map(([id, label]) => (
                 <option key={id} value={id}>{label}</option>
               ))}
@@ -281,16 +311,31 @@ export default function App() {
                 <option value="none">No post test</option>
               </select>
             )}
+            {project.test === 'kruskal' && (
+              <select value={project.posthoc === 'none' ? 'none' : 'dunn'} onChange={(e) => set('posthoc', e.target.value)}
+                title="Multiple comparisons">
+                <option value="dunn">Dunn's (all pairs)</option>
+                <option value="none">No post test</option>
+              </select>
+            )}
             <select value={project.groupError} onChange={(e) => set('groupError', e.target.value as GroupError)}>
               <option value="sem">Mean ± SEM</option>
               <option value="sd">Mean ± SD</option>
               <option value="ci95">Mean ± 95% CI</option>
               <option value="none">Mean only</option>
             </select>
-            <select value={project.plotKind} onChange={(e) => set('plotKind', e.target.value as 'bar' | 'dot')}>
+            <select value={project.plotKind} onChange={(e) => set('plotKind', e.target.value as PlotKind)}>
               <option value="bar">Bar graph</option>
               <option value="dot">Scatter dot plot</option>
+              <option value="box">Box &amp; whiskers</option>
+              <option value="violin">Violin plot</option>
             </select>
+            {project.plotKind === 'box' && (
+              <select value={project.whiskers} onChange={(e) => set('whiskers', e.target.value as 'minmax' | 'tukey')} title="Whiskers">
+                <option value="minmax">Whiskers: min to max</option>
+                <option value="tukey">Whiskers: Tukey (1.5×IQR)</option>
+              </select>
+            )}
             <label className="check">
               <input type="checkbox" checked={project.showPoints} onChange={(e) => set('showPoints', e.target.checked)} />
               points
@@ -333,6 +378,7 @@ export default function App() {
       {engineStatus && <div className="loading"><span className="spinner" />{engineStatus}</div>}
       {error && <div className="error" onClick={() => setError(null)}>{error}</div>}
       {isXY && model?.note && project.model !== 'none' && <div className="note">ℹ {model.note}</div>}
+      {!isXY && gresult?.plot_error && <div className="note">ℹ {gresult.plot_error}</div>}
 
       <main className="panes">
         <div className="pane left">

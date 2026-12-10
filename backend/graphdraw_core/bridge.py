@@ -31,8 +31,8 @@ def _request(body: dict) -> XYAnalysisRequest:
     for m in (model, body.get("compare_model", "none")):
         if m not in ("none", "custom") and m not in MODELS:
             raise ValueError(f"Unknown model '{m}'")
-    if body.get("compare", "none") not in ("none", "models", "shared"):
-        raise ValueError("compare must be 'none', 'models' or 'shared'")
+    if body.get("compare", "none") not in ("none", "models", "shared", "param"):
+        raise ValueError("compare must be 'none', 'models', 'shared' or 'param'")
     if body.get("x_transform", "none") not in ("none", "log10"):
         raise ValueError("x_transform must be 'none' or 'log10'")
     if body.get("error", "sem") not in ("sd", "sem", "none"):
@@ -51,6 +51,7 @@ def _request(body: dict) -> XYAnalysisRequest:
         custom_initial=dict(body.get("custom_initial") or {}),
         compare=body.get("compare", "none"),
         compare_model=body.get("compare_model", "none"),
+        compare_param=str(body.get("compare_param") or ""),
     )
 
 

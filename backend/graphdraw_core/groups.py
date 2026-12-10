@@ -16,7 +16,7 @@ from .stats_tests import (Cell, StatsError, anova_oneway, anova_twoway, kruskal,
 
 COLUMN_TESTS = {"none", "t_unpaired", "t_welch", "t_paired", "mann_whitney", "anova1", "kruskal"}
 GROUPED_TESTS = {"none", "anova2"}
-POSTHOCS = {"none", "tukey", "dunnett", "sidak"}
+POSTHOCS = {"none", "tukey", "dunnett", "sidak", "dunn"}
 
 
 def _err(c: Cell, kind: str) -> float:
@@ -44,6 +44,47 @@ def _jitter(values: np.ndarray, center: float, half: float) -> tuple[list, list]
             off = ((-1) ** k) * math.ceil(k / 2) * step
             xs[i] = center + max(-half, min(half, off))
     return xs.tolist(), v.tolist()
+
+
+SHAPE_PLOTS = {"box", "violin"}
+PLOTS = {"bar", "dot"} | SHAPE_PLOTS
+
+
+def _shape(c: Cell, x: float, half: float, plot: str, whiskers: str) -> dict | None:
+    """Box (quartiles + whiskers) and optional violin (KDE) geometry for one cell.
+
+    Quartiles use the (n+1)p rule, as Prism does. Whiskers: "minmax" (Prism
+    default) or "tukey" (1.5 × IQR, points beyond are listed as outliers).
+    """
+    if not c.raw or len(c.values) == 0:
+        return None
+    v = np.sort(np.asarray(c.values, dtype=float))
+    q1, med, q3 = (float(q) for q in np.percentile(v, [25, 50, 75], method="weibull"))
+    if whiskers == "tukey":
+        iqr = q3 - q1
+        inside = v[(v >= q1 - 1.5 * iqr) & (v <= q3 + 1.5 * iqr)]
+        lo, hi = float(inside.min()), float(inside.max())
+        outliers = v[(v < lo) | (v > hi)].tolist()
+    else:
+        lo, hi, outliers = float(v[0]), float(v[-1]), []
+    out = {"x": x, "half": half, "q1": q1, "median": med, "q3": q3, "lo": lo, "hi": hi, "outliers": outliers}
+    if plot == "violin" and len(v) >= 3 and np.ptp(v) > 0:
+        try:
+            kde = stats.gaussian_kde(v)
+            ys = np.linspace(v[0], v[-1], 60)
+            d = kde(ys)
+            out["violin"] = {"y": ys.tolist(), "w": (d / d.max() * half).tolist()}
+        except (np.linalg.LinAlgError, ValueError):
+            pass
+    return out
+
+
+def _check_plot(plot: str, cells: list[Cell]) -> tuple[str, str | None]:
+    if plot not in PLOTS:
+        raise ValueError(f"Unknown plot '{plot}'")
+    if plot in SHAPE_PLOTS and not all(c.raw for c in cells if c.n and c.n > 0):
+        return "bar", "Box and violin plots need raw values (not Mean/SD/N) — showing a bar graph."
+    return plot, None
 
 
 def _descriptives(c: Cell) -> dict:
@@ -101,6 +142,8 @@ def analyze_column(body: dict) -> dict:
     cells = [c for c in cells if c.n and c.n > 0]
     if not cells:
         raise ValueError("Enter data in at least one column.")
+    plot, plot_error = _check_plot(plot, cells)
+    whiskers = body.get("whiskers", "minmax")
 
     width = 0.7
     series, tops, pos = [], [], {}
@@ -111,16 +154,18 @@ def analyze_column(body: dict) -> dict:
         tops.append((i, top if plot == "dot" else max(top, 0)))
         pos[(None, i)] = i
         series.append({"name": c.name, "x": [i], "mean": [c.mean], "err": [e], "n": [c.n],
-                       "points": {"x": px, "y": py}})
+                       "points": {"x": px, "y": py},
+                       "shapes": [_shape(c, i, width / 2, plot, whiskers)] if plot in SHAPE_PLOTS else []})
 
     tests = {"t_unpaired": (t_test, cells, "unpaired"), "t_welch": (t_test, cells, "welch"),
              "t_paired": (t_test, cells, "paired"), "mann_whitney": (mann_whitney, cells),
-             "anova1": (anova_oneway, cells, posthoc), "kruskal": (kruskal, cells)}
+             "anova1": (anova_oneway, cells, "tukey" if posthoc == "dunn" else posthoc),
+             "kruskal": (kruskal, cells, "none" if posthoc == "none" else "dunn")}
     result = _run_test(*tests[test]) if test != "none" else None
     brackets, extent = layout_brackets(result["comparisons"] if result else [], pos, tops,
                                        bool(body.get("show_ns", False)))
     return _clean({
-        "table_type": "column", "plot": plot, "error": err_kind, "bar_width": width,
+        "table_type": "column", "plot": plot, "plot_error": plot_error, "error": err_kind, "bar_width": width,
         "series": series, "ticks": {"x": list(range(len(cells))), "labels": [c.name for c in cells]},
         "descriptives": [_descriptives(c) for c in cells],
         "test": result, "brackets": brackets, "y_extent": extent,
@@ -131,7 +176,7 @@ def analyze_grouped(body: dict) -> dict:
     test, posthoc = body.get("test", "none"), body.get("posthoc", "sidak")
     if test not in GROUPED_TESTS:
         raise ValueError(f"Unknown test '{test}'")
-    if posthoc not in POSTHOCS - {"dunnett"}:
+    if posthoc not in POSTHOCS - {"dunnett", "dunn"}:
         raise ValueError("Grouped tables support Tukey, Šídák or no post test.")
     err_kind, plot = body.get("error", "sem"), body.get("plot", "bar")
     labels = list(body.get("rows", []))
@@ -145,12 +190,14 @@ def analyze_grouped(body: dict) -> dict:
     grid = [[grid_all[r][j] for j in keep_ds] for r in keep_rows]
     labels = [labels[r] or f"Row {r + 1}" for r in keep_rows]
     C = len(keep_ds)
+    plot, plot_error = _check_plot(plot, [c for row in grid for c in row])
+    whiskers = body.get("whiskers", "minmax")
 
     group_w = 0.8
     bw = group_w / C
     series, tops, pos = [], [], {}
     for j in range(C):
-        xs, means, errs, ns, px, py = [], [], [], [], [], []
+        xs, means, errs, ns, px, py, shapes = [], [], [], [], [], [], []
         for r, row in enumerate(grid):
             c = row[j]
             x = r + (j - (C - 1) / 2) * bw
@@ -160,11 +207,13 @@ def analyze_grouped(body: dict) -> dict:
             jx, jy = _jitter(c.values, x, bw * 0.3) if c.raw else ([], [])
             px += jx
             py += jy
+            if plot in SHAPE_PLOTS:
+                shapes.append(_shape(c, x, bw * 0.46, plot, whiskers))
             if np.isfinite(c.mean):
                 top = max([c.mean + (e if np.isfinite(e) else 0), *jy])
                 tops.append((x, top if plot == "dot" else max(top, 0)))
         series.append({"name": ds[keep_ds[j]]["name"], "x": xs, "mean": means, "err": errs, "n": ns,
-                       "points": {"x": px, "y": py}})
+                       "points": {"x": px, "y": py}, "shapes": shapes})
 
     result = _run_test(anova_twoway, grid, labels, posthoc) if test == "anova2" else None
     if result:
@@ -173,7 +222,7 @@ def analyze_grouped(body: dict) -> dict:
     brackets, extent = layout_brackets(result["comparisons"] if result else [], pos, tops,
                                        bool(body.get("show_ns", False)))
     return _clean({
-        "table_type": "grouped", "plot": plot, "error": err_kind, "bar_width": bw * 0.92,
+        "table_type": "grouped", "plot": plot, "plot_error": plot_error, "error": err_kind, "bar_width": bw * 0.92,
         "series": series, "ticks": {"x": list(range(len(labels))), "labels": labels},
         "descriptives": [dict(_descriptives(c), name=f"{labels[r]} · {c.name}")
                          for r, row in enumerate(grid) for c in row],

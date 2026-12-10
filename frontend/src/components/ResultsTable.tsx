@@ -117,15 +117,24 @@ function cmpRows(series: SeriesResult[]) {
 }
 
 function SharedTable({ c }: { c: NonNullable<AnalysisResult['comparison']> }) {
+  const param = c.kind === 'param'
   return (
     <table className="compare-table">
       <thead>
-        <tr><th colSpan={2}>Compare: does one curve fit all {c.data_sets} data sets? (null = shared curve, dashed grey)</th></tr>
+        <tr><th colSpan={2}>
+          {param
+            ? `Compare: is ${c.param} the same for all ${c.data_sets} data sets? (null = shared ${c.param}, dashed)`
+            : `Compare: does one curve fit all ${c.data_sets} data sets? (null = shared curve, dashed grey)`}
+        </th></tr>
       </thead>
       <tbody>
+        {param && <>
+          <tr><td className="label">Shared {c.param} (global fit)</td><td>{fmt(c.shared_value)} ± {fmt(c.shared_se)}</td></tr>
+          <tr><td className="label">95% CI of shared {c.param}</td><td>{fmt(c.shared_ci_low)} to {fmt(c.shared_ci_high)}</td></tr>
+        </>}
         <tr><td className="label">Parameters: shared vs. separate</td><td>{c.k_shared} vs. {c.k_separate}</td></tr>
         <tr><td className="label">Sum of squares: shared vs. separate</td><td>{fmt(c.sse_shared)} vs. {fmt(c.sse_separate)}</td></tr>
-        {comparisonLines(c, 'shared', 'separate').map(([k, v]) => (
+        {comparisonLines(c, param ? `shared ${c.param}` : 'shared', 'separate').map(([k, v]) => (
           <tr key={k}><td className="label">{k}</td><td>{v}</td></tr>
         ))}
       </tbody>

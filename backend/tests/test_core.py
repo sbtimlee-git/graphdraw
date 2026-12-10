@@ -322,3 +322,91 @@ def test_compare_models_and_shared_api():
     assert r.status_code == 200 and r.content[:4] == b"\x89PNG"
     r = c.post("/api/analyze", json=_xy_body([{"name": "A", "Y": ya}], model="custom", custom_equation="os.system(X)"))
     assert r.status_code == 400 and "not allowed" in r.json()["detail"]
+
+
+# ---------------------------------------------------------------- v0.5: Dunn, box/violin, shared-parameter fit
+def _col_body(groups, **kw):
+    return {"table_type": "column", "groups": [{"name": n, "values": list(map(float, v))} for n, v in groups], **kw}
+
+
+def test_dunn_matches_scikit_posthocs():
+    sp = pytest.importorskip("scikit_posthocs")
+    import pandas as pd
+    data = [("A", [2.1, 3.4, 1.9, 5.0, 3.3, 2.2]), ("B", [6.1, 5.5, 7.2, 6.6, 5.0, 8.1]),
+            ("C", [3.0, 3.3, 4.1, 2.9, 5.0, 3.6]), ("D", [9.0, 7.5, 8.8, 6.6, 7.7, 8.0])]  # ties across groups
+    r = core.analyze_groups(_col_body(data, test="kruskal", posthoc="dunn"))
+    df = pd.DataFrame([(n, v) for n, vs in data for v in vs], columns=["g", "v"])
+    ref = sp.posthoc_dunn(df, val_col="v", group_col="g", p_adjust="bonferroni")
+    comps = r["test"]["comparisons"]
+    assert len(comps) == 6 and "Dunn" in r["test"]["name"]
+    for c in comps:
+        assert c["p"] == pytest.approx(float(ref.loc[c["a"], c["b"]]), rel=1e-6)
+        assert c["ci_low"] is None
+    none = core.analyze_groups(_col_body(data, test="kruskal", posthoc="none"))
+    assert none["test"]["comparisons"] == []
+
+
+def test_box_and_violin_geometry():
+    vals = list(range(1, 11)) + [40]
+    r = core.analyze_groups(_col_body([("A", range(1, 11)), ("B", vals)], plot="box"))
+    a = r["series"][0]["shapes"][0]
+    assert (a["q1"], a["median"], a["q3"], a["lo"], a["hi"]) == (2.75, 5.5, 8.25, 1, 10)  # Prism quartiles
+    b = core.analyze_groups(_col_body([("B", vals)], plot="box", whiskers="tukey"))["series"][0]["shapes"][0]
+    assert b["outliers"] == [40] and b["hi"] == 10
+    v = core.analyze_groups(_col_body([("A", range(1, 11))], plot="violin"))["series"][0]["shapes"][0]
+    assert len(v["violin"]["y"]) == 60 and max(v["violin"]["w"]) == pytest.approx(v["half"])
+    s = core.analyze_groups({"table_type": "column", "plot": "violin",
+                             "groups": [{"name": "A", "mean": 5, "sd": 1, "n": 4}]})
+    assert s["plot"] == "bar" and "raw values" in s["plot_error"]
+    g = core.analyze_groups({"table_type": "grouped", "rows": ["r1", "r2"], "plot": "box", "datasets": [
+        {"name": "WT", "cells": [{"values": [1, 2, 3, 4]}, {"values": [2, 3, 4, 5]}]},
+        {"name": "KO", "cells": [{"values": [5, 6, 7, 9]}, {"values": [2, 2, 3, 3]}]}]})
+    assert len(g["series"][1]["shapes"]) == 2 and g["series"][1]["shapes"][0]["median"] == 6.5
+    c = TestClient(app)
+    for plot in ("box", "violin"):
+        r = c.post("/api/export_groups", json={**_col_body([("A", range(1, 11)), ("B", vals)], plot=plot),
+                                               "format": "svg"})
+        assert r.status_code == 200 and b"<svg" in r.content[:400]
+
+
+def test_shared_slope_matches_statsmodels_parallel_lines():
+    sm = pytest.importorskip("statsmodels.formula.api")
+    import pandas as pd
+    from statsmodels.stats.anova import anova_lm
+    x = np.linspace(0, 10, 11)
+    ya = 1.0 + 2.0 * x + rng.normal(0, 1, x.size)
+    yb = 4.0 + 2.6 * x + rng.normal(0, 1, x.size)
+    body = {"x": x.tolist(), "model": "linear", "compare": "param", "compare_param": "Slope",
+            "series": [{"name": "A", "Y": [[v] for v in ya]}, {"name": "B", "Y": [[v] for v in yb]}]}
+    r = TestClient(app).post("/api/analyze", json=body).json()
+    cmp_ = r["comparison"]
+    df = pd.DataFrame({"x": np.r_[x, x], "y": np.r_[ya, yb], "g": ["A"] * 11 + ["B"] * 11})
+    t = anova_lm(sm.ols("y ~ x + C(g)", df).fit(), sm.ols("y ~ x * C(g)", df).fit())
+    assert cmp_["kind"] == "param" and (cmp_["dfn"], cmp_["dfd"]) == (1, 18)
+    assert cmp_["f"] == pytest.approx(t["F"][1], rel=1e-5)
+    assert cmp_["p"] == pytest.approx(t["Pr(>F)"][1], rel=1e-5)
+    common = sm.ols("y ~ x + C(g)", df).fit()
+    assert cmp_["shared_value"] == pytest.approx(common.params["x"], rel=1e-5)
+    assert cmp_["shared_se"] == pytest.approx(common.bse["x"], rel=1e-4)
+    assert [g["name"] for g in r["global_curves"]] == ["A", "B"]
+
+
+def test_shared_logec50_4pl():
+    x = np.repeat(np.linspace(-9, -4, 11), 3)
+    same = [four_pl(x, 0, top, -6.5, 1.0) + rng.normal(0, 2, x.size) for top in (100, 70)]
+    shifted = [four_pl(x, 0, 100, ec, 1.0) + rng.normal(0, 2, x.size) for ec in (-7.0, -6.0)]
+
+    def run(ys):
+        xs = np.linspace(-9, -4, 11)
+        return core.run_xy_analysis(core.XYAnalysisRequest(
+            x=xs.tolist(), model="4pl", compare="param", compare_param="LogEC50",
+            series=[core.SeriesInput(name=f"S{i}", Y=y.reshape(11, 3).tolist()) for i, y in enumerate(ys)]))
+    a, b = run(same), run(shifted)
+    assert a["comparison"]["p"] > 0.01 and a["comparison"]["shared_value"] == pytest.approx(-6.5, abs=0.1)
+    assert b["comparison"]["p"] < 1e-6 and b["comparison"]["f_preferred"].startswith("Different")
+    bad = core.run_xy_analysis(core.XYAnalysisRequest(
+        x=np.linspace(-9, -4, 11).tolist(), model="4pl", compare="param", compare_param="Nope",
+        series=[core.SeriesInput(name=f"S{i}", Y=y.reshape(11, 3).tolist()) for i, y in enumerate(same)]))
+    assert "not a parameter" in bad["comparison_error"]
+    png = core.render_xy(b, {"x_label": "x"}, "png")
+    assert png[:4] == b"\x89PNG"
